@@ -232,4 +232,4 @@ The image is published as `siuyin/liveagent-demo` on Docker Hub (a git-SHA tag p
 go build ./... && go vet ./... && go test ./...
 ```
 
-See [AGENTS.md](AGENTS.md) for code style, testing, and concurrency rules.
+See [AGENTS.md](AGENTS.md) for code style, testing, and concurrency rules
