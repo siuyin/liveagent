@@ -24,9 +24,10 @@ type Options struct {
 	Registry *reg.Reg
 
 	// Handlers builds the session callbacks for one connection (it
-	// typically captures conn to write audio/transcription frames).
+	// typically captures conn to write audio/transcription frames);
+	// r is the upgrade request, for per-connection routing state.
 	// Nil means no callbacks.
-	Handlers func(conn *websocket.Conn) sess.Handlers
+	Handlers func(r *http.Request, conn *websocket.Conn) sess.Handlers
 
 	// Upgrader overrides the default websocket.Upgrader
 	// (CheckOrigin always true). Optional.
@@ -85,7 +86,7 @@ func serveWS(w http.ResponseWriter, r *http.Request, upgrader *websocket.Upgrade
 
 	var handlers sess.Handlers
 	if opts.Handlers != nil {
-		handlers = opts.Handlers(conn)
+		handlers = opts.Handlers(r, conn)
 	}
 
 	go func() {

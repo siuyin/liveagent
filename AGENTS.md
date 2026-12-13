@@ -4,7 +4,7 @@
 
 LiveAgent is a reusable Go library providing a Gemini Live voice-agent session: connect to the Live API, stream audio/text in, dispatch model tool calls to application-registered handlers, and stream audio/transcriptions out via callbacks. It was extracted from TasteBud's `internal/agent` (`live.go`/`fake_live.go`, generic core only).
 
-**Module:** `github.com/siuyin/liveagent` (Go 1.26). **Dependencies:** `google.golang.org/genai`, `github.com/gorilla/websocket` only. There is no `main` package or binary — applications supply the API key, system instruction, tool declarations (`[]*genai.Tool`), and tool handlers, then wire up `sess.Connect` or the `ws` handler themselves. Never commit API keys or secrets to this repo.
+**Module:** `github.com/siuyin/liveagent` (Go 1.26). **Library dependencies:** `google.golang.org/genai`, `github.com/gorilla/websocket` only (the `cmd/01-quick_start` example additionally uses `github.com/starfederation/datastar-go`). The library itself has no `main` package — applications supply the API key, system instruction, tool declarations (`[]*genai.Tool`), and tool handlers, then wire up `sess.Connect` or the `ws` handler themselves; the sole exception is the `cmd/01-quick_start` example web app. Never commit API keys or secrets to this repo.
 
 ## Key Directories
 
@@ -15,6 +15,8 @@ LiveAgent is a reusable Go library providing a Gemini Live voice-agent session: 
 | `reg/` | Tool registry: dispatch model tool calls to registered handlers by name |
 | `fake/` | Scripted in-process session for deterministic tests (`Session`, `Script`, `Emitter`) |
 | `ws/` | Browser WebSocket bridge: `Handler(Options)` |
+| `cmd/01-quick_start/` | Runnable example web app (README quick-start as a browser voice app: embedded page in `web/`, `/ws` bridge, `/events` Datastar-SSE transcript (scrollable, role-colored entries in `web/`), `tavily_search` tool in `tavily.go`; real keys via `GEMINI_API_KEY`+`TAVILY_API_KEY`, offline fake via `LIVEAGENT_FAKE_LIVE=1`) |
+| `e2e/` | Playwright browser tests + harness server (`server/`, fake session) |
 
 The repo root holds only `go.mod`/`go.sum`/`LICENSE` — no `.go` files. Dependency order (acyclic): `reg` and `fake` are leaves; `cfg` imports `fake`; `sess` imports `cfg`, `fake`, `reg`; `ws` imports `cfg`, `reg`, `sess`.
 
@@ -41,7 +43,7 @@ Explicit `ModelName`/`VoiceName` values always win over the env vars, which win 
 
 ## Build & Test
 
-This is a library — there is nothing to `go run`. Access Go via docker (see `~/.config/opencode/AGENTS.md`, which is authoritative for docker access and cross-compile builds):
+This is a library — there is nothing to `go run` (except the `cmd/01-quick_start` example). Access Go via docker (see `~/.config/opencode/AGENTS.md`, which is authoritative for docker access and cross-compile builds):
 
 ```bash
 # Build, vet, and test everything
@@ -53,6 +55,7 @@ docker exec -w "/h${PWD#$HOME}" nvim bash -lc "go test ./cfg/ -v"
 docker exec -w "/h${PWD#$HOME}" nvim bash -lc "go test ./reg/ -v"
 docker exec -w "/h${PWD#$HOME}" nvim bash -lc "go test ./fake/ -v"
 docker exec -w "/h${PWD#$HOME}" nvim bash -lc "go test ./ws/ -v"
+docker exec -w "/h${PWD#$HOME}" nvim bash -lc "go test ./cmd/01-quick_start/ -v"
 ```
 
 ## Code Style
@@ -84,6 +87,18 @@ docker exec -w "/h${PWD#$HOME}" nvim bash -lc "go test ./ws/ -v"
 - Use table-driven tests where appropriate.
 
 **Run tests:** see Build & Test above (`go test ./...`, or per-package `-v`).
+
+### E2E Tests
+
+Two deterministic end-to-end layers, no API keys/network/quota:
+
+- **Go** — `e2e/server/server_test.go` exercises the harness mux (`buildMux`, the same handler the Playwright binary serves): page served at `/`, WebSocket echo and tool flow at `/ws`. Runs under `go test ./...`.
+- **Playwright** — `e2e/tests/` drives a real Chromium page against the harness server (`e2e/server/main.go`, fake session via `LIVEAGENT_E2E_FAKE=1`). The `webServer` config builds the binary via docker into `e2e/.bin/` (`build-server.mjs`), then starts it on port 18080. Specs use text frames only and synchronize on transcript entries via `e2e/tests/helpers.ts` (no fixed sleeps); the harness is stateless (fresh fake script per connection), so tests are order-independent.
+
+```bash
+cd e2e && npm install && npx playwright install chromium   # one-time
+cd e2e && npm test                                          # all deterministic tests
+```
 
 ## Concurrency
 

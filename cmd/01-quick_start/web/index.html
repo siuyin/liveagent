@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>LiveAgent — Voice Weather Assistant</title>
+  <link rel="stylesheet" href="style.css" />
+  <script type="module" src="https://cdn.jsdelivr.net/gh/starfederation/datastar@v1.0.5/bundles/datastar.js"></script>
+</head>
+<body data-signals="{micActive: false, statusText: 'Ready to talk'}" data-init="@get('events')">
+  <header>
+    <div>
+      <h1>LiveAgent</h1>
+      <p style="color: var(--text-2); font-size: var(--font-size-1);">Voice assistant — ask about the weather or search the web</p>
+    </div>
+    <span class="badge" data-text="$statusText" data-attr:data-active="$micActive ? 'true' : 'false'">Ready to talk</span>
+  </header>
+
+  <section class="controls">
+    <button class="mic-btn" id="micToggle" data-attr:data-active="$micActive" data-on:click="toggleVoice()">
+      <span data-text="$micActive ? 'Stop Voice Session' : 'Start Voice Session'">Start Voice Session</span>
+    </button>
+    <input type="text" id="textFallback" placeholder="Or type: &quot;What's the weather in New York?&quot;" style="flex:1; padding: var(--size-2); border-radius: var(--radius-2);"
+           onkeydown="if(event.key==='Enter') sendText(this)" />
+  </section>
+
+  <!-- Datastar SSE target: patched live with the transcript on every update -->
+  <main class="grid" id="transcript-view">
+    <article class="card" id="transcript-card">
+      <h2>Transcript</h2>
+      <div id="transcript-scroll" class="transcript-scroll">
+        <p class="empty">No transcript yet — start a voice session and ask a question.</p>
+      </div>
+    </article>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>

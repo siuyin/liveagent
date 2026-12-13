@@ -57,7 +57,7 @@ func TestHandlerFakeToolFlow(t *testing.T) {
 	srv := httptest.NewServer(Handler(Options{
 		Config:   fakeConfig(),
 		Registry: echoRegistry(),
-		Handlers: func(conn *websocket.Conn) sess.Handlers {
+		Handlers: func(r *http.Request, conn *websocket.Conn) sess.Handlers {
 			return sess.Handlers{
 				OnTranscription: func(role, text string, interim bool) {
 					typ := "output_transcription"
