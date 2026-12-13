@@ -97,6 +97,7 @@ func main() {
 Notes:
 
 - `sess.Connect` resolves the config and defaults the model to `gemini-4-live` and the voice to `Elio` when unset (see [Configuration](#configuration)).
+- Sessions close automatically after 2 minutes without user activity (text, non-silent voice audio, or a user input transcription) by default; `Run` then returns `sess.ErrIdleTimeout`. Configure via `cfg.Config.IdleTimeout`/`EnvIdleTimeout` (env var holds a Go duration such as `"30s"`; `"0"` or a negative explicit value disables) — see [Configuration](#configuration).
 - Sends (`SendText`/`SendAudio`) are safe for concurrent use with `Run`; `Run` returns when the connection ends, the context is cancelled, or `Close` is called (`Close` is idempotent, and `Run` closes the session on return).
 - `Handlers` callbacks run sequentially on the `Run` goroutine, in receive order — they must not block indefinitely (this includes tool handlers, which run inline during dispatch).
 - Audio sent via `SendAudio` must be PCM16 mono at 16 kHz (`cfg.DefaultAudioMIMEType` = `audio/l16;rate=16000`); empty chunks are ignored.
@@ -112,7 +113,7 @@ GEMINI_API_KEY=... TAVILY_API_KEY=... go run ./cmd/01-quick_start
 
 The assistant's only tool is `tavily_search`: the model calls it for weather, news, and other current/factual questions, and the app queries the [Tavily](https://tavily.com) API (`cmd/01-quick_start/tavily.go`, key from `TAVILY_API_KEY`; `TAVILY_BASE_URL` overrides the endpoint for stubs/tests).
 
-Optional environment: `PORT` (default `8080`), `LIVEAGENT_LIVE_MODEL`, `LIVEAGENT_LIVE_VOICE`. Browsers only expose the microphone in a secure context — `http://localhost` counts, a LAN IP over plain HTTP does not (use HTTPS or an SSH tunnel). If microphone access is denied, the page continues text-only.
+Optional environment: `PORT` (default `8080`), `LIVEAGENT_LIVE_MODEL`, `LIVEAGENT_LIVE_VOICE`, `LIVEAGENT_IDLE_TIMEOUT` (Go duration such as `30s`/`2m`, default `2m`; `0` disables). Browsers only expose the microphone in a secure context — `http://localhost` counts, a LAN IP over plain HTTP does not (use HTTPS or an SSH tunnel). If microphone access is denied, the page continues text-only.
 
 ### Fake mode (no API key)
 
@@ -121,7 +122,7 @@ LIVEAGENT_FAKE_LIVE=1 go run ./cmd/01-quick_start
 # then open http://localhost:8080
 ```
 
-Runs fully offline against the scripted fake session (`cfg.Config.EnvFake`): typed text is echoed back, and typing `search weather in New York` runs the `tavily_search` tool flow against a canned stub handler (transcript: "Stub answer for: weather in New York."). Transcripts only — the fake emits no audio, and captured microphone audio is ignored. Without `GEMINI_API_KEY` and `TAVILY_API_KEY`, and without `LIVEAGENT_FAKE_LIVE=1`, the app exits with an error at startup. Stopping a voice session clears only that tab's transcript: every browser tab (and device) has an independent transcript, keyed by a per-tab `sessionStorage` id the page sends as `?client=` on `/events`, `/ws`, `/transcript/user`, and `/transcript/clear` (requests without it are rejected with 400). To use fake mode in your own application, see [Testing without the network](#testing-without-the-network).
+Runs fully offline against the scripted fake session (`cfg.Config.EnvFake`): typed text is echoed back, and typing `search weather in New York` runs the `tavily_search` tool flow against a canned stub handler (transcript: "Stub answer for: weather in New York."). Transcripts only — the fake emits no audio, and captured microphone audio is ignored. Without `GEMINI_API_KEY` and `TAVILY_API_KEY`, and without `LIVEAGENT_FAKE_LIVE=1`, the app exits with an error at startup. A tab's transcript is retained when its voice session ends (manual stop, disconnect, or idle timeout) so it can still be read afterwards, and is cleared when the next session starts: every browser tab (and device) has an independent transcript, keyed by a per-tab `sessionStorage` id the page sends as `?client=` on `/events`, `/ws`, `/transcript/user`, and `/transcript/clear` (requests without it are rejected with 400). To use fake mode in your own application, see [Testing without the network](#testing-without-the-network).
 
 ### Behind a reverse proxy (path prefix)
 
@@ -137,6 +138,7 @@ The example page builds every URL relative to its own path, so it works mounted 
 | in | text `{"text": "..."}` | forwarded as a user text turn |
 | out | binary | model audio, via `Handlers.OnAudio` |
 | out | text | whatever your `Handlers.OnTranscription` writes |
+| out | text `{"type":"idle_timeout","remaining_ms":...}` | sent by the bridge every 5 seconds while the idle timeout is enabled, so pages can log/display the countdown (the example page logs it to the browser console) |
 
 ```go
 mux := http.NewServeMux()
@@ -174,6 +176,7 @@ The session's `Run` loop runs in its own goroutine and invokes your handlers fro
 | `SystemInstruction` | System prompt sent to the model | — |
 | `Tools` | Tool declarations (`[]*genai.Tool`) | — |
 | `EnvFake` / `FakeScript` | When the named env var is `1`, use the scripted fake session instead of a network connection; `FakeScript` must be set | — (the `cmd/01-quick_start` example uses `LIVEAGENT_FAKE_LIVE`) |
+| `IdleTimeout` / `EnvIdleTimeout` | Close the session after this long without user activity (successful `SendText`, speech-like `SendAudio`, or a user input transcription); silent/background-noise audio chunks do not count. The env var holds a Go duration (`"30s"`, `"2m"`); `"0"` (or a negative explicit value) disables | `2m` |
 
 ## Testing without the network
 

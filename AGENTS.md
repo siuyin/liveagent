@@ -38,8 +38,9 @@ Environment handling is indirect: `cfg.Config` fields *name* the variables, so a
 | `EnvModel` | Env var overriding the model when `ModelName` is unset | `cfg.DefaultModelName` = `gemini-4-live` |
 | `EnvVoice` | Env var overriding the voice when `VoiceName` is unset | `cfg.DefaultVoiceName` = `Elio` |
 | `EnvFake` | When this env var is `1`, `sess.Connect` uses the scripted fake session instead of a network connection; `FakeScript` must be set, else `Connect` errors | e.g. `LIVEAGENT_TEST_FAKE=1` in tests |
+| `IdleTimeout` / `EnvIdleTimeout` | Closes the session after this long without user activity (successful `SendText`, speech-like `SendAudio`, or a user input transcription); `Run` returns `sess.ErrIdleTimeout`. Env var holds a Go duration (`"30s"`, `"2m"`); `"0"` (or a negative explicit value) disables | `cfg.DefaultIdleTimeout` = `2m` |
 
-Explicit `ModelName`/`VoiceName` values always win over the env vars, which win over the defaults (`Config.Resolve`). Accepted browser audio format is `cfg.DefaultAudioMIMEType` (`audio/l16;rate=16000`, PCM16 mono 16 kHz).
+Explicit `ModelName`/`VoiceName`/`IdleTimeout` values always win over the env vars, which win over the defaults (`Config.Resolve`). Accepted browser audio format is `cfg.DefaultAudioMIMEType` (`audio/l16;rate=16000`, PCM16 mono 16 kHz).
 
 ## Build & Test
 

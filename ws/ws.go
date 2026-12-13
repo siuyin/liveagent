@@ -9,6 +9,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"time"
 
 	"github.com/gorilla/websocket"
 
@@ -43,11 +44,19 @@ type Options struct {
 //   - text frames out: whatever Handlers.OnTranscription writes;
 //     applications commonly send
 //     {"type":"input_transcription"|"output_transcription","text":...,"interim":bool}
+//   - text frames out: {"type":"idle_timeout","remaining_ms":...} from
+//     the bridge every 5 seconds while the session's idle timeout is
+//     enabled (see cfg.Config.IdleTimeout), so pages can log or display
+//     the countdown in the browser console/UI
 //
 // The session is created with sess.Connect (honoring
 // Config.FakeSelected), Run in its own goroutine, and closed when the WebSocket
 // closes. Handlers are invoked from the Run goroutine; write to conn only
 // from them (or guard writes yourself elsewhere).
+//
+// When the session's idle timeout (see cfg.Config.IdleTimeout) expires or
+// Run otherwise ends, the browser connection is closed from the server
+// side. An idle expiry uses close code 1000 with reason "idle timeout".
 func Handler(opts Options) http.Handler {
 	upgrader := upgraderOrDefault(opts.Upgrader)
 
@@ -88,15 +97,62 @@ func serveWS(w http.ResponseWriter, r *http.Request, upgrader *websocket.Upgrade
 	if opts.Handlers != nil {
 		handlers = opts.Handlers(r, conn)
 	}
+	handlers = wrapIdleRemaining(handlers, conn)
 
 	go func() {
-		if err := s.Run(ctx, handlers); err != nil && !errors.Is(err, context.Canceled) {
+		err := s.Run(ctx, handlers)
+		if err != nil && !errors.Is(err, context.Canceled) {
 			log.Printf("[ws] run ended: %v", err)
 		}
+
+		// Run is done (model disconnect, idle timeout, ...): close the
+		// browser socket so pumpFrames unblocks instead of forwarding
+		// into a dead session. WriteControl and Close are safe to call
+		// concurrently with ReadMessage; no handler writes remain,
+		// since they only run from Run.
+		if errors.Is(err, sess.ErrIdleTimeout) {
+			_ = conn.WriteControl(websocket.CloseMessage,
+				websocket.FormatCloseMessage(websocket.CloseNormalClosure, "idle timeout"),
+				time.Now().Add(time.Second))
+		}
+		_ = conn.Close()
 		cancel()
 	}()
 
 	pumpFrames(conn, s)
+}
+
+// wrapIdleRemaining chains the application's OnIdleRemaining (if any)
+// with a bridge write of an {"type":"idle_timeout",...} frame. The
+// callback runs on the session's Run goroutine — the same goroutine that
+// invokes the application's other handlers — so the extra write stays
+// serialized with theirs (gorilla allows one concurrent writer).
+func wrapIdleRemaining(handlers sess.Handlers, conn *websocket.Conn) sess.Handlers {
+	app := handlers.OnIdleRemaining
+	handlers.OnIdleRemaining = func(remaining time.Duration) {
+		if app != nil {
+			app(remaining)
+		}
+
+		writeIdleFrame(conn, remaining)
+	}
+
+	return handlers
+}
+
+// writeIdleFrame sends one idle-countdown frame to the browser.
+func writeIdleFrame(conn *websocket.Conn, remaining time.Duration) {
+	data, err := json.Marshal(map[string]any{
+		"type":          "idle_timeout",
+		"remaining_ms":  remaining.Milliseconds(),
+		"remaining":     remaining.String(),
+		"remaining_sec": remaining.Seconds(),
+	})
+	if err != nil {
+		return
+	}
+
+	_ = conn.WriteMessage(websocket.TextMessage, data)
 }
 
 // pumpFrames forwards browser frames to the session until the connection

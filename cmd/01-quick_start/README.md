@@ -51,6 +51,7 @@ Fully offline against the scripted fake session (`fake.Script`):
 | `LIVEAGENT_FAKE_LIVE` | no | Set to `1` for the offline fake session (neither key needed) |
 | `LIVEAGENT_LIVE_MODEL` | no | Overrides the Live model (default `gemini-4-live`) |
 | `LIVEAGENT_LIVE_VOICE` | no | Overrides the voice (default `Elio`) |
+| `LIVEAGENT_IDLE_TIMEOUT` | no | Closes the voice session after this long without user activity — a Go duration such as `30s` or `2m` (default `2m`); `0` disables |
 | `PORT` | no | Listen port (default `8080`) |
 
 The startup log line reports the mode: `[quick-start] listening on :8080 (Using Live API)`
@@ -64,7 +65,7 @@ or `(Using Fake API)`.
 | `/ws?client=<id>` | WebSocket bridge (library `ws` package): one Live session per connection; binary PCM audio in/out, `{"text": …}` turns in, transcription frames out |
 | `/events?client=<id>` | Datastar SSE: the client's transcript fragment, patched on every transcription; `:` keepalive comments every 30 s for proxy read timeouts |
 | `POST /transcript/user?client=<id>` | Records one typed message (raw text body) as a “You” entry — the Live API transcribes audio input but never echoes text turns back; the page posts before sending so ordering is preserved |
-| `POST /transcript/clear?client=<id>` | Empties the client's transcript (sent when a voice session stops) |
+| `POST /transcript/clear?client=<id>` | Empties the client's transcript (sent when a new session starts; the previous session's transcript is retained when it ends, for reading after manual stop, disconnect, or idle timeout) |
 
 Transcript rendering is server-side: sessions' transcriptions land in a per-client
 `history` (interim/final coalescing: consecutive same-role segments merge into one

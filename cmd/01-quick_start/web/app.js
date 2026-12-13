@@ -100,9 +100,9 @@ async function stopSession(statusText) {
     clearTimeout(retryTimer);
     retryTimer = null;
   }
-  // Empty this tab's transcript; the SSE patch that follows resets its
-  // transcript window to its placeholder.
-  fetch(`${pageDir()}transcript/clear?client=${CLIENT_ID}`, { method: 'POST', keepalive: true }).catch(() => {});
+  // The transcript is intentionally retained when the session ends
+  // (manual stop, disconnect, or idle timeout) so it can still be read
+  // afterwards; starting the next session clears it (see openSession).
   if (ws) {
     const closing = ws;
     ws = null;
@@ -132,19 +132,25 @@ async function toggleVoice() {
   openSession(true);
 }
 
-// openSession connects the WebSocket to /ws. With withMic it also starts
-// microphone capture (16 kHz PCM16 via the pcm-processor worklet); without
-// it the session is text-only. A denied mic falls back to text-only rather
-// than failing the session. A handshake failure before the socket opens
-// is retried with backoff (see CONNECT_RETRY_DELAYS_MS); a failure after
-// a successful open ends the session.
-function openSession(withMic) {
+// openSession starts a new session: it clears this tab's retained
+// transcript from the previous session, then connects the WebSocket to
+// /ws. With withMic it also starts microphone capture (16 kHz PCM16 via
+// the pcm-processor worklet); without it the session is text-only. A
+// denied mic falls back to text-only rather than failing the session. A
+// handshake failure before the socket opens is retried with backoff (see
+// CONNECT_RETRY_DELAYS_MS) within the same session attempt — the clear
+// runs once here, not per retry — and a failure after a successful open
+// ends the session. Callers do not await openSession; the clear still
+// completes before the socket connects (and thus before any typed text
+// is recorded on open).
+async function openSession(withMic) {
   sessionWanted = true;
   connectAttempts = 0;
   if (retryTimer) {
     clearTimeout(retryTimer);
     retryTimer = null;
   }
+  await fetch(`${pageDir()}transcript/clear?client=${CLIENT_ID}`, { method: 'POST', keepalive: true }).catch(() => {});
   attemptConnect(withMic);
 }
 
@@ -170,9 +176,22 @@ function attemptConnect(withMic) {
   };
 
   ws.onmessage = async (event) => {
-    // Text frames carry transcriptions, but this page renders those
-    // server-side over SSE; only binary model audio is handled here.
-    if (typeof event.data === 'string') return;
+    // Text frames carry transcriptions or idle-timeout countdowns, but
+    // this page renders transcripts server-side over SSE; only binary
+    // model audio is handled here. The bridge sends an idle_timeout
+    // frame every 5 seconds with the time left before it closes the
+    // session — surface it in the console for debugging.
+    if (typeof event.data === 'string') {
+      try {
+        const msg = JSON.parse(event.data);
+        if (msg.type === 'idle_timeout') {
+          console.log(`[liveagent] session closes in ${Math.ceil(msg.remaining_sec)}s (idle timeout)`);
+        }
+      } catch {
+        // Not JSON — ignore.
+      }
+      return;
+    }
     playPCM(event.data);
   };
 
@@ -197,7 +216,7 @@ async function startMicCapture() {
   try {
     audioCtx = new AudioContext({ sampleRate: 16000 });
     await audioCtx.audioWorklet.addModule(`${pageDir()}pcm-processor.js`);
-    micStream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, sampleRate: 16000 } });
+    micStream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, sampleRate: 16000, noiseSuppression: true, echoCancellation: true } });
     const src = audioCtx.createMediaStreamSource(micStream);
     const worklet = new AudioWorkletNode(audioCtx, 'pcm-processor');
     worklet.port.onmessage = (e) => {

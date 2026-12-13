@@ -14,6 +14,18 @@ import (
 	"github.com/gorilla/websocket"
 )
 
+func TestNewConfigIdleTimeoutEnv(t *testing.T) {
+	t.Setenv("LIVEAGENT_IDLE_TIMEOUT", "45s")
+
+	conf := newConfig().Resolve()
+	if conf.EnvIdleTimeout != "LIVEAGENT_IDLE_TIMEOUT" {
+		t.Errorf("EnvIdleTimeout = %q, want LIVEAGENT_IDLE_TIMEOUT", conf.EnvIdleTimeout)
+	}
+	if conf.IdleTimeout != 45*time.Second {
+		t.Errorf("IdleTimeout = %v, want 45s from LIVEAGENT_IDLE_TIMEOUT", conf.IdleTimeout)
+	}
+}
+
 func TestPageServed(t *testing.T) {
 	srv := httptest.NewServer(buildMux())
 	defer srv.Close()
@@ -70,6 +82,28 @@ func TestStaticAssets(t *testing.T) {
 	// morph text inside an existing entry instead of adding nodes.
 	if !strings.Contains(appJS, "characterData") {
 		t.Fatal("/app.js scroll observer missing characterData tracking")
+	}
+	// The transcript is retained when a session ends but cleared when
+	// the next session starts: stopSession must not clear it, and
+	// openSession must.
+	segment := func(startMarker, endMarker string) string {
+		start := strings.Index(appJS, startMarker)
+		if start < 0 {
+			t.Fatalf("/app.js missing %q", startMarker)
+		}
+		rest := appJS[start:]
+		end := strings.Index(rest, endMarker)
+		if end < 0 {
+			t.Fatalf("/app.js missing %q after %q", endMarker, startMarker)
+		}
+
+		return rest[:end]
+	}
+	if strings.Contains(segment("async function stopSession", "let lastToggleAt"), "transcript/clear") {
+		t.Fatal("/app.js clears the transcript on session end; it should be retained")
+	}
+	if !strings.Contains(segment("async function openSession", "function attemptConnect"), "transcript/clear?client=") {
+		t.Fatal("/app.js does not clear the transcript when a new session starts")
 	}
 
 	// App URLs must be built relative to the page directory so the page
