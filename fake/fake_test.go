@@ -8,7 +8,7 @@ import (
 	"google.golang.org/genai"
 )
 
-func fakeSendText(t *testing.T, f *FakeSession, text string) {
+func sendText(t *testing.T, f *Session, text string) {
 	t.Helper()
 
 	err := f.SendClientContent(genai.LiveClientContentInput{
@@ -19,7 +19,7 @@ func fakeSendText(t *testing.T, f *FakeSession, text string) {
 	}
 }
 
-func fakeRecv(t *testing.T, f *FakeSession) *genai.LiveServerMessage {
+func recvText(t *testing.T, f *Session) *genai.LiveServerMessage {
 	t.Helper()
 
 	type result struct {
@@ -46,8 +46,8 @@ func fakeRecv(t *testing.T, f *FakeSession) *genai.LiveServerMessage {
 	}
 }
 
-func TestFakeSessionScriptTextAndTool(t *testing.T) {
-	f := NewFakeSession(Script{
+func TestSessionScriptTextAndTool(t *testing.T) {
+	f := New(Script{
 		OnText: func(e Emitter, text string) {
 			if text == "ping" {
 				e.ToolCall("echo", map[string]any{"text": "ping"})
@@ -61,15 +61,15 @@ func TestFakeSessionScriptTextAndTool(t *testing.T) {
 	})
 	defer f.Close()
 
-	fakeSendText(t, f, "world")
-	msg := fakeRecv(t, f)
+	sendText(t, f, "world")
+	msg := recvText(t, f)
 	if msg.ServerContent == nil || msg.ServerContent.OutputTranscription == nil ||
 		msg.ServerContent.OutputTranscription.Text != "hello: world" {
 		t.Fatalf("msg = %+v, want text 'hello: world'", msg)
 	}
 
-	fakeSendText(t, f, "ping")
-	msg = fakeRecv(t, f)
+	sendText(t, f, "ping")
+	msg = recvText(t, f)
 	if msg.ToolCall == nil || len(msg.ToolCall.FunctionCalls) != 1 {
 		t.Fatalf("msg = %+v, want one tool call", msg)
 	}
@@ -87,25 +87,25 @@ func TestFakeSessionScriptTextAndTool(t *testing.T) {
 		t.Fatalf("SendToolResponse: %v", err)
 	}
 
-	msg = fakeRecv(t, f)
+	msg = recvText(t, f)
 	if msg.ServerContent.OutputTranscription.Text != "got echo:ping" {
 		t.Fatalf("tool response text = %q, want 'got echo:ping'", msg.ServerContent.OutputTranscription.Text)
 	}
 }
 
-func TestFakeSessionDefaultEchoesText(t *testing.T) {
-	f := NewFakeSession(Script{})
+func TestSessionDefaultEchoesText(t *testing.T) {
+	f := New(Script{})
 	defer f.Close()
 
-	fakeSendText(t, f, "same back")
-	msg := fakeRecv(t, f)
+	sendText(t, f, "same back")
+	msg := recvText(t, f)
 	if msg.ServerContent.OutputTranscription.Text != "same back" {
 		t.Errorf("echo = %q, want input echoed", msg.ServerContent.OutputTranscription.Text)
 	}
 }
 
-func TestFakeSessionCloseUnblocksReceive(t *testing.T) {
-	f := NewFakeSession(Script{})
+func TestSessionCloseUnblocksReceive(t *testing.T) {
+	f := New(Script{})
 	if err := f.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
 	}
@@ -119,12 +119,12 @@ func TestFakeSessionCloseUnblocksReceive(t *testing.T) {
 	}
 
 	// Sends after close are no-ops, not panics/errors.
-	fakeSendText(t, f, "ignored")
+	sendText(t, f, "ignored")
 	f.Text("ignored too")
 }
 
-func TestFakeSessionSendAudioIgnored(t *testing.T) {
-	f := NewFakeSession(Script{})
+func TestSessionSendAudioIgnored(t *testing.T) {
+	f := New(Script{})
 	defer f.Close()
 
 	if err := f.SendRealtimeInput(genai.LiveRealtimeInput{Audio: &genai.Blob{Data: []byte{1, 2}}}); err != nil {

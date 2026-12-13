@@ -1,34 +1,34 @@
-// Package registry dispatches Gemini Live model tool calls to
+// Package reg dispatches Gemini Live model tool calls to
 // application-registered handlers by name.
-package registry
+package reg
 
 import (
 	"fmt"
 	"sort"
 )
 
-// ToolHandler executes one model tool call. args is the model's argument map
+// Handler executes one model tool call. args is the model's argument map
 // (already JSON-decoded); the returned map is sent back to the model as the
 // tool response. Returning an error sends {"error": err.Error()} instead.
-type ToolHandler func(args map[string]any) (map[string]any, error)
+type Handler func(args map[string]any) (map[string]any, error)
 
 // Tool registers a handler under the name the model calls it by. The
-// matching function declaration belongs in liveagent.Config.Tools.
+// matching function declaration belongs in cfg.Config.Tools.
 type Tool struct {
 	Name    string
-	Handler ToolHandler
+	Handler Handler
 }
 
-// Registry dispatches model tool calls to registered handlers by name.
-type Registry struct {
-	handlers map[string]ToolHandler
+// Reg dispatches model tool calls to registered handlers by name.
+type Reg struct {
+	handlers map[string]Handler
 }
 
-// NewRegistry builds a Registry from tools. Entries with an empty name or
+// New builds a Reg from tools. Entries with an empty name or
 // nil handler are skipped; later entries replace earlier ones with the
 // same name.
-func NewRegistry(tools ...Tool) *Registry {
-	r := &Registry{handlers: make(map[string]ToolHandler, len(tools))}
+func New(tools ...Tool) *Reg {
+	r := &Reg{handlers: make(map[string]Handler, len(tools))}
 	for _, t := range tools {
 		if t.Name == "" || t.Handler == nil {
 			continue
@@ -40,15 +40,15 @@ func NewRegistry(tools ...Tool) *Registry {
 }
 
 // Dispatch runs the handler registered for name with args. It returns an
-// error when no handler is registered (including on a nil Registry).
-func (r *Registry) Dispatch(name string, args map[string]any) (map[string]any, error) {
+// error when no handler is registered (including on a nil Reg).
+func (r *Reg) Dispatch(name string, args map[string]any) (map[string]any, error) {
 	if r == nil {
-		return nil, fmt.Errorf("registry: unknown tool %q", name)
+		return nil, fmt.Errorf("reg: unknown tool %q", name)
 	}
 
 	handler, ok := r.handlers[name]
 	if !ok {
-		return nil, fmt.Errorf("registry: unknown tool %q", name)
+		return nil, fmt.Errorf("reg: unknown tool %q", name)
 	}
 
 	if args == nil {
@@ -59,7 +59,7 @@ func (r *Registry) Dispatch(name string, args map[string]any) (map[string]any, e
 }
 
 // Names returns the registered tool names in sorted order.
-func (r *Registry) Names() []string {
+func (r *Reg) Names() []string {
 	if r == nil {
 		return nil
 	}

@@ -10,9 +10,10 @@ import (
 
 	"github.com/gorilla/websocket"
 
-	"github.com/siuyin/liveagent"
+	"github.com/siuyin/liveagent/cfg"
 	"github.com/siuyin/liveagent/fake"
-	"github.com/siuyin/liveagent/registry"
+	"github.com/siuyin/liveagent/reg"
+	"github.com/siuyin/liveagent/sess"
 )
 
 func echoScript() fake.Script {
@@ -34,8 +35,8 @@ func echoScript() fake.Script {
 	}
 }
 
-func echoRegistry() *registry.Registry {
-	return registry.NewRegistry(registry.Tool{
+func echoRegistry() *reg.Reg {
+	return reg.New(reg.Tool{
 		Name: "echo",
 		Handler: func(args map[string]any) (map[string]any, error) {
 			return map[string]any{"echoed": args["text"]}, nil
@@ -43,8 +44,8 @@ func echoRegistry() *registry.Registry {
 	})
 }
 
-func fakeConfig() liveagent.Config {
-	return liveagent.Config{
+func fakeConfig() cfg.Config {
+	return cfg.Config{
 		EnvFake:    "LIVEAGENT_TEST_FAKE",
 		FakeScript: func() fake.Script { return echoScript() },
 	}
@@ -56,19 +57,26 @@ func TestHandlerFakeToolFlow(t *testing.T) {
 	srv := httptest.NewServer(Handler(Options{
 		Config:   fakeConfig(),
 		Registry: echoRegistry(),
-		Handlers: func(conn *websocket.Conn) liveagent.Handlers {
-			return liveagent.Handlers{
+		Handlers: func(conn *websocket.Conn) sess.Handlers {
+			return sess.Handlers{
 				OnTranscription: func(role, text string, interim bool) {
 					typ := "output_transcription"
 					if role == "user" {
 						typ = "input_transcription"
 					}
-					data, _ := json.Marshal(map[string]any{
+					data, err := json.Marshal(map[string]any{
 						"type":    typ,
 						"text":    text,
 						"interim": interim,
 					})
-					_ = conn.WriteMessage(websocket.TextMessage, data)
+					if err != nil {
+						t.Errorf("marshal transcription: %v", err)
+						return
+					}
+
+					if err := conn.WriteMessage(websocket.TextMessage, data); err != nil {
+						t.Errorf("write transcription: %v", err)
+					}
 				},
 			}
 		},

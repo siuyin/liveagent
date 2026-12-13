@@ -1,6 +1,6 @@
 // Package fake provides a scripted, in-process stand-in for a Gemini Live
 // connection, for deterministic tests without network or API keys.
-// Applications select it via liveagent.Config.FakeScript.
+// Applications select it via cfg.Config.FakeScript.
 package fake
 
 import (
@@ -21,19 +21,19 @@ type Emitter interface {
 }
 
 // Script reacts to user text and tool responses with emitter actions. One
-// Script value serves one session; liveagent.Config.FakeScript is a factory
+// Script value serves one session; cfg.Config.FakeScript is a factory
 // so each session gets fresh script state.
 type Script struct {
 	OnText         func(e Emitter, text string)
 	OnToolResponse func(e Emitter, name string, resp map[string]any)
 }
 
-// FakeSession is a scripted, in-process stand-in for a Gemini Live
-// connection. It satisfies the same connection interface the liveagent
+// Session is a scripted, in-process stand-in for a Gemini Live
+// connection. It satisfies the same connection interface the sess
 // session uses internally, so applications can swap it in via
-// liveagent.Config.FakeScript (see liveagent.Config.EnvFake) for
+// cfg.Config.FakeScript (see cfg.Config.EnvFake) for
 // deterministic tests without network or API keys.
-type FakeSession struct {
+type Session struct {
 	queue     chan *genai.LiveServerMessage
 	done      chan struct{}
 	closeOnce sync.Once
@@ -43,10 +43,10 @@ type FakeSession struct {
 	callSeq int
 }
 
-// NewFakeSession creates a fake connection driven by script. A zero Script
+// New creates a fake connection driven by script. A zero Script
 // echoes user text back as model text.
-func NewFakeSession(script Script) *FakeSession {
-	return &FakeSession{
+func New(script Script) *Session {
+	return &Session{
 		queue:  make(chan *genai.LiveServerMessage, 64),
 		done:   make(chan struct{}),
 		script: script,
@@ -54,7 +54,7 @@ func NewFakeSession(script Script) *FakeSession {
 }
 
 // Receive returns the next scripted message, or context.Canceled after Close.
-func (f *FakeSession) Receive() (*genai.LiveServerMessage, error) {
+func (f *Session) Receive() (*genai.LiveServerMessage, error) {
 	select {
 	case msg := <-f.queue:
 		return msg, nil
@@ -64,13 +64,13 @@ func (f *FakeSession) Receive() (*genai.LiveServerMessage, error) {
 }
 
 // SendRealtimeInput ignores audio (fake sessions are text-driven).
-func (f *FakeSession) SendRealtimeInput(genai.LiveRealtimeInput) error {
+func (f *Session) SendRealtimeInput(genai.LiveRealtimeInput) error {
 	return nil
 }
 
 // SendClientContent extracts the text of the first content turn(s) and
 // runs the script's OnText hook, if any.
-func (f *FakeSession) SendClientContent(input genai.LiveClientContentInput) error {
+func (f *Session) SendClientContent(input genai.LiveClientContentInput) error {
 	select {
 	case <-f.done:
 		return nil
@@ -92,7 +92,7 @@ func (f *FakeSession) SendClientContent(input genai.LiveClientContentInput) erro
 }
 
 // SendToolResponse runs the script's OnToolResponse hook for each response.
-func (f *FakeSession) SendToolResponse(input genai.LiveToolResponseInput) error {
+func (f *Session) SendToolResponse(input genai.LiveToolResponseInput) error {
 	if f.script.OnToolResponse == nil {
 		return nil
 	}
@@ -105,14 +105,14 @@ func (f *FakeSession) SendToolResponse(input genai.LiveToolResponseInput) error 
 }
 
 // Close unblocks Receive with context.Canceled. Safe to call repeatedly.
-func (f *FakeSession) Close() error {
+func (f *Session) Close() error {
 	f.closeOnce.Do(func() { close(f.done) })
 
 	return nil
 }
 
 // Text enqueues a model text message (transcription).
-func (f *FakeSession) Text(text string) {
+func (f *Session) Text(text string) {
 	f.enqueue(&genai.LiveServerMessage{
 		ServerContent: &genai.LiveServerContent{
 			OutputTranscription: &genai.Transcription{Text: text, Finished: true},
@@ -122,11 +122,14 @@ func (f *FakeSession) Text(text string) {
 }
 
 // ToolCall enqueues a single model tool call with a generated ID.
-func (f *FakeSession) ToolCall(name string, args map[string]any) {
-	f.mu.Lock()
-	f.callSeq++
-	id := fmt.Sprintf("fake_call_%d", f.callSeq)
-	f.mu.Unlock()
+func (f *Session) ToolCall(name string, args map[string]any) {
+	id := func() string {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+
+		f.callSeq++
+		return fmt.Sprintf("fake_call_%d", f.callSeq)
+	}()
 
 	f.enqueue(&genai.LiveServerMessage{
 		ToolCall: &genai.LiveServerToolCall{
@@ -137,7 +140,7 @@ func (f *FakeSession) ToolCall(name string, args map[string]any) {
 	})
 }
 
-func (f *FakeSession) enqueue(msg *genai.LiveServerMessage) {
+func (f *Session) enqueue(msg *genai.LiveServerMessage) {
 	select {
 	case f.queue <- msg:
 	case <-f.done:

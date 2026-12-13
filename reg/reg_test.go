@@ -1,4 +1,4 @@
-package registry
+package reg
 
 import (
 	"errors"
@@ -6,15 +6,15 @@ import (
 	"testing"
 )
 
-func TestRegistryDispatch(t *testing.T) {
-	reg := NewRegistry(Tool{
+func TestDispatch(t *testing.T) {
+	r := New(Tool{
 		Name: "echo",
 		Handler: func(args map[string]any) (map[string]any, error) {
 			return map[string]any{"echoed": args["text"]}, nil
 		},
 	})
 
-	resp, err := reg.Dispatch("echo", map[string]any{"text": "ping"})
+	resp, err := r.Dispatch("echo", map[string]any{"text": "ping"})
 	if err != nil {
 		t.Fatalf("Dispatch(echo): %v", err)
 	}
@@ -23,34 +23,34 @@ func TestRegistryDispatch(t *testing.T) {
 	}
 }
 
-func TestRegistryDispatchUnknownTool(t *testing.T) {
-	reg := NewRegistry()
-	if _, err := reg.Dispatch("nope", nil); err == nil {
+func TestDispatchUnknownTool(t *testing.T) {
+	r := New()
+	if _, err := r.Dispatch("nope", nil); err == nil {
 		t.Fatal("Dispatch(nope) err = nil, want error")
 	}
 
-	var nilReg *Registry
+	var nilReg *Reg
 	if _, err := nilReg.Dispatch("nope", nil); err == nil {
-		t.Fatal("nil Registry Dispatch err = nil, want error")
+		t.Fatal("nil Reg Dispatch err = nil, want error")
 	}
 }
 
-func TestRegistryDispatchHandlerError(t *testing.T) {
+func TestDispatchHandlerError(t *testing.T) {
 	wantErr := errors.New("boom")
-	reg := NewRegistry(Tool{
+	r := New(Tool{
 		Name: "fail",
 		Handler: func(args map[string]any) (map[string]any, error) {
 			return nil, wantErr
 		},
 	})
 
-	if _, err := reg.Dispatch("fail", nil); !errors.Is(err, wantErr) {
+	if _, err := r.Dispatch("fail", nil); !errors.Is(err, wantErr) {
 		t.Errorf("Dispatch(fail) err = %v, want %v", err, wantErr)
 	}
 }
 
-func TestRegistrySkipsInvalidAndReplaces(t *testing.T) {
-	reg := NewRegistry(
+func TestSkipsInvalidAndReplaces(t *testing.T) {
+	r := New(
 		Tool{Name: "", Handler: func(args map[string]any) (map[string]any, error) { return nil, nil }},
 		Tool{Name: "nilhandler"},
 		Tool{Name: "a", Handler: func(args map[string]any) (map[string]any, error) {
@@ -64,11 +64,11 @@ func TestRegistrySkipsInvalidAndReplaces(t *testing.T) {
 		}},
 	)
 
-	if got, want := reg.Names(), []string{"a", "b"}; !reflect.DeepEqual(got, want) {
+	if got, want := r.Names(), []string{"a", "b"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("Names() = %v, want %v", got, want)
 	}
 
-	resp, err := reg.Dispatch("a", nil)
+	resp, err := r.Dispatch("a", nil)
 	if err != nil {
 		t.Fatalf("Dispatch(a): %v", err)
 	}
@@ -77,9 +77,9 @@ func TestRegistrySkipsInvalidAndReplaces(t *testing.T) {
 	}
 }
 
-func TestRegistryNamesNil(t *testing.T) {
-	var reg *Registry
-	if names := reg.Names(); names != nil {
-		t.Errorf("nil Registry Names() = %v, want nil", names)
+func TestNamesNil(t *testing.T) {
+	var r *Reg
+	if names := r.Names(); names != nil {
+		t.Errorf("nil Reg Names() = %v, want nil", names)
 	}
 }
