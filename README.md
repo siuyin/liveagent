@@ -208,6 +208,24 @@ The example web app (`cmd/01-quick_start`) follows the same pattern — its test
 | `fake` | Scripted in-process session for deterministic tests |
 | `ws` | Browser WebSocket bridge: `Handler(Options)` |
 
+## Docker
+
+The example web app ships as a container image: [`cmd/01-quick_start/Dockerfile`](cmd/01-quick_start/Dockerfile) is a multi-stage build (official `golang:1.26` builder → `gcr.io/distroless/static-debian12:nonroot`, static binary, uid 65534, no shell), built with the **repository root** as context because the example imports the library packages. Build and push with Skaffold ([skaffold-liveagent-demo.yaml](skaffold-liveagent-demo.yaml), image `siuyin/liveagent-demo`):
+
+```bash
+docker login   # as the Docker Hub user that owns the image
+skaffold build -f skaffold-liveagent-demo.yaml --push=false   # build only; note the reported tag
+
+docker run -d --rm --name qs-smoke --read-only --cap-drop=ALL \
+  -e LIVEAGENT_FAKE_LIVE=1 -p 18080:8080 siuyin/liveagent-demo:<tag>   # smoke test
+docker run -d --rm --name qs-live --read-only --cap-drop=ALL \
+  -e GEMINI_API_KEY -e TAVILY_API_KEY  -p 8080:8080 siuyin/liveagent-demo:<tag>   # live test
+
+skaffold build -f skaffold-liveagent-demo.yaml --push=true
+``
+
+The image is published as `siuyin/liveagent-demo` on Docker Hub (a git-SHA tag per build, plus `latest`). Secrets are never baked in — supply them as runtime environment variables (`GEMINI_API_KEY`, `TAVILY_API_KEY`, optional `PORT` and `LIVEAGENT_FAKE_LIVE=1`; see [`cmd/01-quick_start/README.md`](cmd/01-quick_start/README.md#environment-variables)) — and the root `.dockerignore` keeps `secret.env` and other local files out of the build context. The app reads `PORT` (default 8080) and writes no files, so it runs read-only as nonroot. For a local `docker run` with the required environment variables, see [DOCKER.md](DOCKER.md).
+
 ## Development
 
 ```bash

@@ -1,0 +1,11 @@
+apiVersion: skaffold/v4beta14
+kind: Config
+metadata:
+  name: liveagent-demo
+build:
+  artifacts:
+    - image: siuyin/liveagent-demo
+      context: .
+      platforms: ["linux/amd64"]
+      docker:
+        dockerfile: cmd/01-quick_start/Dockerfile

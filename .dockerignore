@@ -1,0 +1,7 @@
+.git
+secret.env
+sample.env
+e2e/node_modules
+e2e/.bin
+quick-start*
+*.log
