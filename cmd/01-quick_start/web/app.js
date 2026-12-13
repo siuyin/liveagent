@@ -4,6 +4,17 @@ let micStream = null;
 let nextPlayTime = 0;
 let pendingText = '';
 
+// sessionWanted tracks user intent to have a session: it stays true
+// across connect retries and is cleared only by stopSession. Retry
+// delays (ms) back off across attempts so a transient handshake
+// rejection — e.g. a 429 from the hosting platform's edge rate limiter
+// when the page-load burst lands together with the WebSocket upgrade —
+// gets several spaced chances before the session is declared failed.
+let sessionWanted = false;
+let connectAttempts = 0;
+let retryTimer = null;
+const CONNECT_RETRY_DELAYS_MS = [1500, 3000, 6000, 12000];
+
 // Sent on every new session so the model responds first. The fake script
 // in main.go recognizes the same string (introPrompt) and greets back.
 const INTRO_PROMPT = 'Briefly introduce yourself';
@@ -83,6 +94,12 @@ function pageDir() {
 }
 
 async function stopSession(statusText) {
+  sessionWanted = false;
+  connectAttempts = 0;
+  if (retryTimer) {
+    clearTimeout(retryTimer);
+    retryTimer = null;
+  }
   // Empty this tab's transcript; the SSE patch that follows resets its
   // transcript window to its placeholder.
   fetch(`${pageDir()}transcript/clear?client=${CLIENT_ID}`, { method: 'POST', keepalive: true }).catch(() => {});
@@ -108,7 +125,7 @@ async function toggleVoice() {
   if (now - lastToggleAt < 800) return;
   lastToggleAt = now;
 
-  if (ws) {
+  if (ws || sessionWanted) {
     await stopSession('Session ended');
     return;
   }
@@ -118,15 +135,30 @@ async function toggleVoice() {
 // openSession connects the WebSocket to /ws. With withMic it also starts
 // microphone capture (16 kHz PCM16 via the pcm-processor worklet); without
 // it the session is text-only. A denied mic falls back to text-only rather
-// than failing the session.
+// than failing the session. A handshake failure before the socket opens
+// is retried with backoff (see CONNECT_RETRY_DELAYS_MS); a failure after
+// a successful open ends the session.
 function openSession(withMic) {
+  sessionWanted = true;
+  connectAttempts = 0;
+  if (retryTimer) {
+    clearTimeout(retryTimer);
+    retryTimer = null;
+  }
+  attemptConnect(withMic);
+}
+
+function attemptConnect(withMic) {
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
   ws = new WebSocket(`${proto}//${location.host}${pageDir()}ws?client=${CLIENT_ID}`);
+  const myWs = ws;
   ws.binaryType = 'arraybuffer';
   let opened = false;
+  setSignals(false, 'Connecting…');
 
   ws.onopen = async () => {
     opened = true;
+    connectAttempts = 0;
     setSignals(false, 'Listening…');
     sendTextFrame(INTRO_PROMPT);
     if (pendingText) {
@@ -145,7 +177,17 @@ function openSession(withMic) {
   };
 
   ws.onclose = () => {
-    if (ws) stopSession(opened ? 'Session ended' : 'Connection failed');
+    if (ws === myWs) ws = null;
+    if (!opened && sessionWanted && connectAttempts < CONNECT_RETRY_DELAYS_MS.length) {
+      const delay = CONNECT_RETRY_DELAYS_MS[connectAttempts];
+      connectAttempts++;
+      retryTimer = setTimeout(() => {
+        retryTimer = null;
+        if (sessionWanted) attemptConnect(withMic);
+      }, delay);
+      return;
+    }
+    if (sessionWanted) stopSession(opened ? 'Session ended' : 'Connection failed');
   };
 }
 
@@ -225,5 +267,5 @@ function sendText(el) {
   // No open session yet: queue the text; onopen records and sends it once
   // the connection is up (opening a text-only session if needed).
   pendingText = text;
-  if (!ws) openSession(false);
+  if (!ws && !sessionWanted) openSession(false);
 }

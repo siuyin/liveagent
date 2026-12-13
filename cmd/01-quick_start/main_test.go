@@ -40,6 +40,8 @@ func TestStaticAssets(t *testing.T) {
 		{"/app.js", "getRandomValues"},
 		{"/app.js", "transcript/user"},
 		{"/app.js", "Connection failed"},
+		{"/app.js", "CONNECT_RETRY_DELAYS_MS"},
+		{"/app.js", "Connecting…"},
 		{"/app.js", "events?client="},
 		{"/pcm-processor.js", "pcm-processor"},
 		{"/pcm-convert.js", "float32ToInt16"},
