@@ -14,18 +14,6 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-func TestNewConfigIdleTimeoutEnv(t *testing.T) {
-	t.Setenv("LIVEAGENT_IDLE_TIMEOUT", "45s")
-
-	conf := newConfig().Resolve()
-	if conf.EnvIdleTimeout != "LIVEAGENT_IDLE_TIMEOUT" {
-		t.Errorf("EnvIdleTimeout = %q, want LIVEAGENT_IDLE_TIMEOUT", conf.EnvIdleTimeout)
-	}
-	if conf.IdleTimeout != 45*time.Second {
-		t.Errorf("IdleTimeout = %v, want 45s from LIVEAGENT_IDLE_TIMEOUT", conf.IdleTimeout)
-	}
-}
-
 func TestPageServed(t *testing.T) {
 	srv := httptest.NewServer(buildMux())
 	defer srv.Close()

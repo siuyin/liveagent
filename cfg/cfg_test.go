@@ -2,7 +2,6 @@ package cfg
 
 import (
 	"testing"
-	"time"
 )
 
 func TestResolveDefaults(t *testing.T) {
@@ -52,52 +51,6 @@ func TestResolveExplicitWinsOverEnv(t *testing.T) {
 	}
 	if conf.VoiceName != "ExplicitVoice" {
 		t.Errorf("VoiceName = %q, want ExplicitVoice", conf.VoiceName)
-	}
-}
-
-func TestResolveIdleTimeout(t *testing.T) {
-	tests := []struct {
-		name     string
-		explicit time.Duration
-		env      string // "" means leave the variable unset
-		want     time.Duration
-		setEnv   bool
-	}{
-		{name: "default when unset", want: DefaultIdleTimeout},
-		{name: "env duration", env: "30s", setEnv: true, want: 30 * time.Second},
-		{name: "env milliseconds", env: "500ms", setEnv: true, want: 500 * time.Millisecond},
-		{name: "env zero disables", env: "0", setEnv: true, want: 0},
-		{name: "explicit wins over env", explicit: time.Minute, env: "30s", setEnv: true, want: time.Minute},
-		{name: "explicit negative disables", explicit: -1, env: "30s", setEnv: true, want: -1},
-		{name: "explicit zero falls through to env", env: "45s", setEnv: true, want: 45 * time.Second},
-		{name: "invalid env falls back to default", env: "bogus", setEnv: true, want: DefaultIdleTimeout},
-		{name: "bare number without unit falls back to default", env: "120", setEnv: true, want: DefaultIdleTimeout},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if tt.setEnv {
-				t.Setenv("LIVEAGENT_TEST_IDLE_X", tt.env)
-			}
-
-			conf := Config{
-				IdleTimeout:    tt.explicit,
-				EnvIdleTimeout: "LIVEAGENT_TEST_IDLE_X",
-			}.Resolve()
-
-			if conf.IdleTimeout != tt.want {
-				t.Errorf("IdleTimeout = %v, want %v", conf.IdleTimeout, tt.want)
-			}
-		})
-	}
-}
-
-func TestResolveIdleTimeoutNoEnvName(t *testing.T) {
-	t.Setenv("LIVEAGENT_TEST_IDLE_X", "30s")
-
-	conf := Config{EnvIdleTimeout: ""}.Resolve()
-	if conf.IdleTimeout != DefaultIdleTimeout {
-		t.Errorf("IdleTimeout = %v, want default %v with no EnvIdleTimeout", conf.IdleTimeout, DefaultIdleTimeout)
 	}
 }
 

@@ -89,18 +89,17 @@ func listenPort() string {
 
 // newConfig builds the session config from the environment: GEMINI_API_KEY
 // for real sessions, and the LIVEAGENT_* variables naming the model, voice,
-// idle-timeout, and fake-session overrides.
+// and fake-session overrides.
 func newConfig() cfg.Config {
 	return cfg.Config{
 		APIKey:            os.Getenv("GEMINI_API_KEY"),
 		SystemInstruction: "You are a helpful voice assistant with web search. Whenever the user asks about the weather or anything current or factual, call tavily_search with a good query and answer from its result. If search fails, say so briefly and offer to try another query.",
 		Tools:             toolDeclarations,
 
-		EnvModel:       "LIVEAGENT_LIVE_MODEL",
-		EnvVoice:       "LIVEAGENT_LIVE_VOICE",
-		EnvFake:        "LIVEAGENT_FAKE_LIVE",
-		EnvIdleTimeout: "LIVEAGENT_IDLE_TIMEOUT",
-		FakeScript:     fakeScript,
+		EnvModel:   "LIVEAGENT_LIVE_MODEL",
+		EnvVoice:   "LIVEAGENT_LIVE_VOICE",
+		EnvFake:    "LIVEAGENT_FAKE_LIVE",
+		FakeScript: fakeScript,
 	}
 }
 
