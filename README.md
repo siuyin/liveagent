@@ -36,6 +36,7 @@ import (
 	"github.com/siuyin/liveagent/cfg"
 	"github.com/siuyin/liveagent/reg"
 	"github.com/siuyin/liveagent/sess"
+	"github.com/siuyin/liveagent/srch"
 )
 
 var toolDeclarations = []*genai.Tool{
@@ -57,11 +58,11 @@ var toolDeclarations = []*genai.Tool{
 func main() {
 	ctx := context.Background()
 
-	// handleTavilySearch (cmd/01-quick_start/tavily.go) POSTs the query to
+	// handleTavilySearch (srch/srch.go) POSTs the query to
 	// the Tavily API and returns {answer, results} for the model.
 	tools := reg.New(reg.Tool{
 		Name:    "tavily_search",
-		Handler: handleTavilySearch,
+		Handler: srch.HandleTavilySearch,
 	})
 
 	conf := cfg.Config{
@@ -106,12 +107,14 @@ Notes:
 
 [`cmd/01-quick_start`](cmd/01-quick_start) is the snippet above turned into a web app: it serves a page (`web/`) that captures microphone audio (16 kHz PCM16 via an AudioWorklet), streams it to a Live session over the `ws` bridge at `/ws`, plays model audio (24 kHz PCM16) back, and shows the transcript live (patched into the page over Server-Sent Events at `/events`, Datastar style). Typed messages are recorded under “You” via `POST /transcript/user` (the Live API transcribes audio input but never echoes text turns back). Full details — routes, per-tab transcript isolation, deployment behind a proxy, and tests — are in [`cmd/01-quick_start/README.md`](cmd/01-quick_start/README.md).
 
+[`cmd/02-live-adk`](cmd/02-live-adk) is a minimal example that uses the Google ADK (`google.golang.org/adk/v2`) with Gemini Live: it defines a `tavily_search` tool, connects via `RunLive`, sends a user text turn, and streams model audio and transcriptions back. Build it with `go build ./cmd/02-live-adk` and run with `GEMINI_API_KEY=... ./live-adk`.
+
 ```bash
 GEMINI_API_KEY=... TAVILY_API_KEY=... go run ./cmd/01-quick_start
 # then open http://localhost:8080 and allow microphone access
 ```
 
-The assistant's only tool is `tavily_search`: the model calls it for weather, news, and other current/factual questions, and the app queries the [Tavily](https://tavily.com) API (`cmd/01-quick_start/tavily.go`, key from `TAVILY_API_KEY`; `TAVILY_BASE_URL` overrides the endpoint for stubs/tests).
+The assistant's only tool is `tavily_search`: the model calls it for weather, news, and other current/factual questions, and the app queries the [Tavily](https://tavily.com) API (`srch/srch.go`, key from `TAVILY_API_KEY`; `TAVILY_BASE_URL` overrides the endpoint for stubs/tests).
 
 Optional environment: `PORT` (default `8080`), `LIVEAGENT_LIVE_MODEL`, `LIVEAGENT_LIVE_VOICE`. Browsers only expose the microphone in a secure context — `http://localhost` counts, a LAN IP over plain HTTP does not (use HTTPS or an SSH tunnel). If microphone access is denied, the page continues text-only.
 
@@ -205,11 +208,16 @@ The example web app (`cmd/01-quick_start`) follows the same pattern — its test
 
 | Package | Contents |
 |---------|----------|
+| `bcast` | Fan-out broadcaster for SSE subscribers with slow-subscriber protection |
 | `cfg` | Session configuration: defaults, `Resolve()`, `FakeSelected()` |
-| `sess` | Live session: `Connect`, `Run`, `SendText`, `SendAudio`, `Handlers` |
-| `reg` | Tool registry: `New`, `Dispatch`, `Names` |
+| `clients` | Per-client transcript state keyed by `?client=` id |
 | `fake` | Scripted in-process session for deterministic tests |
+| `hist` | Sliding-window transcript history: segment coalescing, interim handling |
+| `reg` | Tool registry: `New`, `Dispatch`, `Names` |
+| `sess` | Live session: `Connect`, `Run`, `SendText`, `SendAudio`, `Handlers` |
+| `srch` | Tavily web search: `HandleTavilySearch` reg handler, `CannedTavilySearch` fake |
 | `ws` | Browser WebSocket bridge: `Handler(Options)` |
+| `wsframe` | WebSocket frame helpers: `WriteAudio`, `WriteTranscription`, `TranscriptionFrame` |
 
 ## Docker
 

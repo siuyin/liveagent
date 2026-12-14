@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/siuyin/liveagent/clients"
+	"github.com/siuyin/liveagent/hist"
 )
 
 func TestPageServed(t *testing.T) {
@@ -187,13 +189,13 @@ func TestWebSocketFakeFlow(t *testing.T) {
 }
 
 func TestHistoryAdd(t *testing.T) {
-	h := newHistory()
-	h.add("user", "what's the", true)
-	h.add("user", "what's the weather?", true)
-	h.add("user", "What's the weather?", false)
-	h.add("model", "It is 21 degrees.", false)
+	h := hist.NewHistory()
+	h.Add("user", "what's the", true)
+	h.Add("user", "what's the weather?", true)
+	h.Add("user", "What's the weather?", false)
+	h.Add("model", "It is 21 degrees.", false)
 
-	got := h.snapshot()
+	got := h.Snapshot()
 	if len(got) != 2 {
 		t.Fatalf("entries = %d, want 2: %+v", len(got), got)
 	}
@@ -208,17 +210,17 @@ func TestHistoryAdd(t *testing.T) {
 // The Live API emits one utterance as many small final segments; they
 // must coalesce into one entry per consecutive same-role stretch.
 func TestHistoryMergesFinalSegments(t *testing.T) {
-	h := newHistory()
-	h.add("model", "I'm your", false)
-	h.add("model", "virtual assistant,", false)
-	h.add("model", "here to help.", false)
-	h.add("user", "What's the weather", false)
-	h.add("user", " in New York?", false)
-	h.add("model", "It is 21 degrees", false)
-	h.add("model", ", according to my sensor.", false)
+	h := hist.NewHistory()
+	h.Add("model", "I'm your", false)
+	h.Add("model", "virtual assistant,", false)
+	h.Add("model", "here to help.", false)
+	h.Add("user", "What's the weather", false)
+	h.Add("user", " in New York?", false)
+	h.Add("model", "It is 21 degrees", false)
+	h.Add("model", ", according to my sensor.", false)
 
-	got := h.snapshot()
-	want := []transcriptEntry{
+	got := h.Snapshot()
+	want := []hist.TranscriptEntry{
 		{Role: "model", Text: "I'm your virtual assistant, here to help."},
 		{Role: "user", Text: "What's the weather in New York?"},
 		{Role: "model", Text: "It is 21 degrees, according to my sensor."},
@@ -234,12 +236,12 @@ func TestHistoryMergesFinalSegments(t *testing.T) {
 }
 
 func TestHistoryInterimKeepsFinals(t *testing.T) {
-	h := newHistory()
-	h.add("model", "Done.", false)
-	h.add("user", "wea", true)
-	h.add("user", "weather?", true)
+	h := hist.NewHistory()
+	h.Add("model", "Done.", false)
+	h.Add("user", "wea", true)
+	h.Add("user", "weather?", true)
 
-	got := h.snapshot()
+	got := h.Snapshot()
 	if len(got) != 2 || !got[1].Interim || got[1].Text != "weather?" {
 		t.Fatalf("snapshot with pending = %+v, want model final + interim user", got)
 	}
@@ -247,21 +249,21 @@ func TestHistoryInterimKeepsFinals(t *testing.T) {
 		t.Fatalf("final entry altered by interim: %+v", got[0])
 	}
 
-	h.add("user", "Weather?", false)
+	h.Add("user", "Weather?", false)
 
-	got = h.snapshot()
+	got = h.Snapshot()
 	if len(got) != 2 || got[1].Text != "Weather?" || got[1].Interim {
 		t.Fatalf("snapshot after final = %+v, want closed user entry", got)
 	}
 }
 
 func TestHistoryRoleSwitchCommitsInterim(t *testing.T) {
-	h := newHistory()
-	h.add("user", "hel", true)
-	h.add("model", "Hi there.", false)
+	h := hist.NewHistory()
+	h.Add("user", "hel", true)
+	h.Add("model", "Hi there.", false)
 
-	got := h.snapshot()
-	want := []transcriptEntry{
+	got := h.Snapshot()
+	want := []hist.TranscriptEntry{
 		{Role: "user", Text: "hel"},
 		{Role: "model", Text: "Hi there."},
 	}
@@ -276,18 +278,18 @@ func TestHistoryRoleSwitchCommitsInterim(t *testing.T) {
 }
 
 func TestHistoryClear(t *testing.T) {
-	h := newHistory()
-	h.add("model", "Hello.", false)
-	h.add("user", "partial", true)
+	h := hist.NewHistory()
+	h.Add("model", "Hello.", false)
+	h.Add("user", "partial", true)
 
-	h.clear()
+	h.Clear()
 
-	if got := h.snapshot(); len(got) != 0 {
+	if got := h.Snapshot(); len(got) != 0 {
 		t.Fatalf("snapshot after clear = %+v, want empty", got)
 	}
 
-	h.add("model", "Fresh start.", false)
-	if got := h.snapshot(); len(got) != 1 || got[0].Text != "Fresh start." {
+	h.Add("model", "Fresh start.", false)
+	if got := h.Snapshot(); len(got) != 1 || got[0].Text != "Fresh start." {
 		t.Fatalf("snapshot after clear+add = %+v, want one fresh entry", got)
 	}
 }
@@ -456,27 +458,24 @@ func TestUserTextEndpoint(t *testing.T) {
 }
 
 func TestClientSessionsSweep(t *testing.T) {
-	cs := newClientSessions()
+	cs := clients.NewClientSessions()
 
-	stale := cs.forID("stale")
-	stale.lastSeen = time.Now().Add(-10 * time.Minute)
+	stale := cs.ForID("stale")
+	stale.LastSeen = time.Now().Add(-10 * time.Minute)
 
-	subscribed := cs.forID("subscribed")
-	cs.addSub(subscribed)
-	subscribed.lastSeen = time.Now().Add(-10 * time.Minute)
+	subscribed := cs.ForID("subscribed")
+	cs.AddSub(subscribed)
+	subscribed.LastSeen = time.Now().Add(-10 * time.Minute)
 
-	cs.forID("trigger") // sweeps stale; subscribed is exempt, trigger is fresh
+	cs.ForID("trigger") // sweeps stale; subscribed is exempt, trigger is fresh
 
-	cs.mu.Lock()
-	defer cs.mu.Unlock()
-
-	if _, ok := cs.states["stale"]; ok {
+	if _, ok := cs.State("stale"); ok {
 		t.Fatal("idle unsubscribed state was not swept")
 	}
-	if _, ok := cs.states["subscribed"]; !ok {
+	if _, ok := cs.State("subscribed"); !ok {
 		t.Fatal("subscribed state swept despite idle time")
 	}
-	if _, ok := cs.states["trigger"]; !ok {
+	if _, ok := cs.State("trigger"); !ok {
 		t.Fatal("fresh state missing after sweep")
 	}
 }

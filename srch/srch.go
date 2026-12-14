@@ -1,4 +1,6 @@
-package main
+// Package srch provides Tavily web search for question-answering agents:
+// query the Tavily API and shape results for model consumption.
+package srch
 
 import (
 	"bytes"
@@ -78,10 +80,10 @@ func tavilySearch(query string, client *http.Client) (tavilySearchResponse, erro
 	return result, nil
 }
 
-// handleTavilySearch is the reg handler for the tavily_search tool: it
+// HandleTavilySearch is the reg handler for the tavily_search tool: it
 // runs a web search for the model's query and shapes the result for the
 // model to answer from.
-func handleTavilySearch(args map[string]any) (map[string]any, error) {
+func HandleTavilySearch(args map[string]any) (map[string]any, error) {
 	query, _ := args["query"].(string)
 	if strings.TrimSpace(query) == "" {
 		return nil, fmt.Errorf("tavily_search: query is required")
@@ -95,9 +97,9 @@ func handleTavilySearch(args map[string]any) (map[string]any, error) {
 	return tavilyResponseMap(result), nil
 }
 
-// cannedTavilySearch is the fake-mode stand-in for handleTavilySearch:
+// CannedTavilySearch is the fake-mode stand-in for HandleTavilySearch:
 // a canned answer with no network or API key required.
-func cannedTavilySearch(args map[string]any) (map[string]any, error) {
+func CannedTavilySearch(args map[string]any) (map[string]any, error) {
 	query, _ := args["query"].(string)
 	if strings.TrimSpace(query) == "" {
 		return nil, fmt.Errorf("tavily_search: query is required")

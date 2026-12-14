@@ -1,4 +1,4 @@
-package main
+package srch
 
 import (
 	"encoding/json"
@@ -93,10 +93,10 @@ func TestTavilySearchHTTPError(t *testing.T) {
 func TestHandleTavilySearchMissingQuery(t *testing.T) {
 	t.Setenv("TAVILY_API_KEY", "test-key-123")
 
-	if _, err := handleTavilySearch(map[string]any{}); err == nil {
+	if _, err := HandleTavilySearch(map[string]any{}); err == nil {
 		t.Fatal("expected error for missing query, got nil")
 	}
-	if _, err := cannedTavilySearch(map[string]any{"query": "  "}); err == nil {
+	if _, err := CannedTavilySearch(map[string]any{"query": "  "}); err == nil {
 		t.Fatal("expected error for blank query, got nil")
 	}
 }

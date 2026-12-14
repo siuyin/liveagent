@@ -17,7 +17,6 @@ package main
 import (
 	"bytes"
 	"embed"
-	"encoding/json"
 	"html/template"
 	"io"
 	"io/fs"
@@ -25,18 +24,22 @@ import (
 	"net/http"
 	"os"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/gorilla/websocket"
 	"github.com/starfederation/datastar-go/datastar"
 	"google.golang.org/genai"
 
+	"github.com/siuyin/liveagent/bcast"
 	"github.com/siuyin/liveagent/cfg"
+	"github.com/siuyin/liveagent/clients"
 	"github.com/siuyin/liveagent/fake"
+	"github.com/siuyin/liveagent/hist"
 	"github.com/siuyin/liveagent/reg"
 	"github.com/siuyin/liveagent/sess"
+	"github.com/siuyin/liveagent/srch"
 	"github.com/siuyin/liveagent/ws"
+	"github.com/siuyin/liveagent/wsframe"
 )
 
 //go:embed web/*
@@ -105,17 +108,18 @@ func newConfig() cfg.Config {
 
 // buildMux assembles the routes: embedded static page/assets at /, the
 // WebSocket voice bridge at /ws, and transcript updates over SSE at /events.
-// Transcript state is per client (see clientSessions): every browser tab
-// connects with its own ?client= id and only ever sees its own transcript.
+// Transcript state is per client (see clients.ClientSessions): every
+// browser tab connects with its own ?client= id and only ever sees its
+// own transcript.
 func buildMux() http.Handler {
-	clients := newClientSessions()
+	cs := clients.NewClientSessions()
 
 	mux := http.NewServeMux()
 	mux.Handle("/", staticHandler())
-	mux.Handle("/events", eventsHandler(clients))
-	mux.HandleFunc("/transcript/clear", clearTranscriptHandler(clients))
-	mux.HandleFunc("/transcript/user", userTextHandler(clients))
-	mux.Handle("/ws", wsBridge(clients))
+	mux.Handle("/events", eventsHandler(cs))
+	mux.HandleFunc("/transcript/clear", clearTranscriptHandler(cs))
+	mux.HandleFunc("/transcript/user", userTextHandler(cs))
+	mux.Handle("/ws", wsBridge(cs))
 
 	return mux
 }
@@ -124,51 +128,35 @@ func buildMux() http.Handler {
 // streaming model audio and transcriptions back to that browser. The
 // connection must carry the page's ?client= id so its transcriptions land
 // in that client's transcript only.
-func wsBridge(clients *clientSessions) http.Handler {
+func wsBridge(cs *clients.ClientSessions) http.Handler {
 	conf := newConfig()
 
 	bridge := ws.Handler(ws.Options{
 		Config:   conf,
 		Registry: toolRegistry(conf.FakeSelected()),
 		Handlers: func(r *http.Request, conn *websocket.Conn) sess.Handlers {
-			return sessionHandlers(conn, clients.forID(clientID(r)))
+			state := cs.ForID(clients.ClientID(r))
+			return sess.Handlers{
+				OnAudio: func(pcm []byte) {
+					wsframe.WriteAudio(conn, pcm)
+				},
+				OnTranscription: func(role, text string, interim bool) {
+					wsframe.WriteTranscription(conn, role, text, interim)
+					state.Hist.Add(role, text, interim)
+					state.Bcast.Publish(state.Hist.Snapshot())
+				},
+			}
 		},
 	})
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if clientID(r) == "" {
+		if clients.ClientID(r) == "" {
 			http.Error(w, "missing client id", http.StatusBadRequest)
 			return
 		}
 
 		bridge.ServeHTTP(w, r)
 	})
-}
-
-// sessionHandlers binds a session's callbacks to one browser connection:
-// audio frames go straight to the socket; transcriptions go to the socket
-// and into that client's transcript.
-func sessionHandlers(conn *websocket.Conn, state *clientState) sess.Handlers {
-	return sess.Handlers{
-		OnAudio: func(pcm []byte) {
-			writeAudio(conn, pcm)
-		},
-		OnTranscription: func(role, text string, interim bool) {
-			if os.Getenv("LIVEAGENT_DEBUG_TRANSCRIPTION") == "1" {
-				log.Printf("[quick-start] OnTranscription role=%q interim=%v text=%q", role, interim, text)
-			}
-			recordTranscription(conn, state, role, text, interim)
-		},
-	}
-}
-
-// recordTranscription delivers one transcription to the browser socket,
-// stores it in the client's history, and broadcasts the updated history
-// to that client's /events subscribers.
-func recordTranscription(conn *websocket.Conn, state *clientState, role, text string, interim bool) {
-	writeTranscription(conn, role, text, interim)
-	state.hist.add(role, text, interim)
-	state.bcast.publish(state.hist.snapshot())
 }
 
 // staticHandler serves the embedded web/ assets with no-cache so edits and
@@ -188,47 +176,15 @@ func staticHandler() http.Handler {
 	})
 }
 
-func writeAudio(conn *websocket.Conn, pcm []byte) {
-	if err := conn.WriteMessage(websocket.BinaryMessage, pcm); err != nil {
-		log.Printf("[quick-start] write audio: %v", err)
-	}
-}
-
-func writeTranscription(conn *websocket.Conn, role, text string, interim bool) {
-	data, err := transcriptionFrame(role, text, interim)
-	if err != nil {
-		log.Printf("[quick-start] marshal transcription: %v", err)
-		return
-	}
-
-	if err := conn.WriteMessage(websocket.TextMessage, data); err != nil {
-		log.Printf("[quick-start] write transcription: %v", err)
-	}
-}
-
-// transcriptionFrame encodes one transcription as the JSON text frame the
-// page expects: {"type":"input_transcription"|"output_transcription",...}.
-func transcriptionFrame(role, text string, interim bool) ([]byte, error) {
-	typ := "output_transcription"
-	if role == "user" {
-		typ = "input_transcription"
-	}
-
-	return json.Marshal(map[string]any{
-		"type":    typ,
-		"role":    role,
-		"text":    text,
-		"interim": interim,
-	})
-}
-
 // toolRegistry registers the tavily_search tool from the README quick
 // start. In fake mode the handler is the canned stub (no network or key);
-// in real mode it calls the Tavily API (see tavily.go).
+// in real mode it calls the Tavily API (see srch package).
 func toolRegistry(canned bool) *reg.Reg {
-	handler := handleTavilySearch
+	var handler func(map[string]any) (map[string]any, error)
 	if canned {
-		handler = cannedTavilySearch
+		handler = srch.CannedTavilySearch
+	} else {
+		handler = srch.HandleTavilySearch
 	}
 
 	return reg.New(reg.Tool{
@@ -281,137 +237,11 @@ func onScriptToolResponse(e fake.Emitter, name string, resp map[string]any) {
 	e.Text("unexpected response")
 }
 
-// transcriptEntry is one rendered transcript line.
-type transcriptEntry struct {
-	Role    string
-	Text    string
-	Interim bool
-}
-
-// history holds one client's transcript: the client's session
-// transcriptions append here and the full history is re-rendered to the
-// client's /events subscribers on each update. (Unbounded by design —
-// this is an example app, not a production transcript store.)
-//
-// The Live API streams one utterance as many small final segments (and,
-// for user speech, a growing interim), so add coalesces: consecutive
-// final segments from the same role merge into one entry, and interim
-// text is held separately in pending until its final segment arrives.
-type history struct {
-	mu      sync.Mutex
-	entries []transcriptEntry
-	pending *transcriptEntry
-}
-
-func newHistory() *history {
-	return &history{}
-}
-
-// add records one transcription segment.
-func (h *history) add(role, text string, interim bool) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-
-	if interim {
-		h.addInterim(role, text)
-		return
-	}
-
-	h.addFinal(role, text)
-}
-
-// addInterim replaces the pending interim text for role, committing any
-// pending text from the other role first. Caller must hold h.mu.
-func (h *history) addInterim(role, text string) {
-	if h.pending != nil && h.pending.Role != role {
-		h.commitPending()
-	}
-	if h.pending == nil {
-		h.pending = &transcriptEntry{Role: role, Text: text, Interim: true}
-		return
-	}
-
-	h.pending.Text = text
-}
-
-// addFinal commits one final segment: it closes any pending interim for
-// the same role (the final wording supersedes the interim draft) and
-// merges into the last entry when that entry has the same role.
-// Caller must hold h.mu.
-func (h *history) addFinal(role, text string) {
-	if h.pending != nil && h.pending.Role == role {
-		h.pending = nil
-	}
-	if h.pending != nil {
-		h.commitPending()
-	}
-
-	h.appendFinal(role, text)
-}
-
-// commitPending moves the pending interim entry into the completed
-// entries. Caller must hold h.mu.
-func (h *history) commitPending() {
-	h.appendFinal(h.pending.Role, h.pending.Text)
-	h.pending = nil
-}
-
-// appendFinal merges a completed segment into the last entry when it has
-// the same role, otherwise starts a new entry. Caller must hold h.mu.
-func (h *history) appendFinal(role, text string) {
-	last := len(h.entries) - 1
-	if last >= 0 && h.entries[last].Role == role {
-		h.entries[last].Text = joinSegments(h.entries[last].Text, text)
-		return
-	}
-
-	h.entries = append(h.entries, transcriptEntry{Role: role, Text: strings.TrimSpace(text)})
-}
-
-// joinSegments joins two consecutive transcript segments with a single
-// space, unless the next segment starts with punctuation.
-func joinSegments(prev, next string) string {
-	next = strings.TrimSpace(next)
-	if next == "" {
-		return prev
-	}
-	if strings.TrimSpace(prev) == "" {
-		return next
-	}
-	if strings.ContainsRune(",.!?;:%)\"'", rune(next[0])) {
-		return prev + next
-	}
-
-	return prev + " " + next
-}
-
-func (h *history) snapshot() []transcriptEntry {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-
-	out := make([]transcriptEntry, len(h.entries))
-	copy(out, h.entries)
-	if h.pending != nil {
-		out = append(out, *h.pending)
-	}
-
-	return out
-}
-
-// clear drops every entry and any pending interim text.
-func (h *history) clear() {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-
-	h.entries = nil
-	h.pending = nil
-}
-
 // clearTranscriptHandler empties the caller's transcript and broadcasts
 // the empty snapshot so its transcript window resets to its placeholder.
-func clearTranscriptHandler(clients *clientSessions) http.HandlerFunc {
+func clearTranscriptHandler(cs *clients.ClientSessions) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if clientID(r) == "" {
+		if clients.ClientID(r) == "" {
 			http.Error(w, "missing client id", http.StatusBadRequest)
 			return
 		}
@@ -421,9 +251,9 @@ func clearTranscriptHandler(clients *clientSessions) http.HandlerFunc {
 			return
 		}
 
-		state := clients.forID(clientID(r))
-		state.hist.clear()
-		state.bcast.publish(state.hist.snapshot())
+		state := cs.ForID(clients.ClientID(r))
+		state.Hist.Clear()
+		state.Bcast.Publish(state.Hist.Snapshot())
 		w.WriteHeader(http.StatusOK)
 	}
 }
@@ -433,9 +263,9 @@ func clearTranscriptHandler(clients *clientSessions) http.HandlerFunc {
 // from the Live API (those cover audio input), so the page posts the text
 // here — before sending it over the session socket — to show it under
 // "You" like spoken turns. The body is the raw message text.
-func userTextHandler(clients *clientSessions) http.HandlerFunc {
+func userTextHandler(cs *clients.ClientSessions) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if clientID(r) == "" {
+		if clients.ClientID(r) == "" {
 			http.Error(w, "missing client id", http.StatusBadRequest)
 			return
 		}
@@ -457,182 +287,35 @@ func userTextHandler(clients *clientSessions) http.HandlerFunc {
 			return
 		}
 
-		state := clients.forID(clientID(r))
-		state.hist.add("user", text, false)
-		state.bcast.publish(state.hist.snapshot())
+		state := cs.ForID(clients.ClientID(r))
+		state.Hist.Add("user", text, false)
+		state.Bcast.Publish(state.Hist.Snapshot())
 		w.WriteHeader(http.StatusOK)
 	}
 }
-
-// broadcaster fans transcript snapshots out to /events subscribers. Slow
-// subscribers drop updates rather than block publishers; the next publish
-// re-renders the full history, so a dropped snapshot self-heals.
-type broadcaster struct {
-	mu      sync.Mutex
-	clients map[chan []transcriptEntry]struct{}
-	hist    *history
-}
-
-func newBroadcaster(hist *history) *broadcaster {
-	return &broadcaster{
-		clients: make(map[chan []transcriptEntry]struct{}),
-		hist:    hist,
-	}
-}
-
-func (b *broadcaster) publish(entries []transcriptEntry) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-
-	for ch := range b.clients {
-		select {
-		case ch <- entries:
-		default:
-		}
-	}
-}
-
-func (b *broadcaster) subscribe() (chan []transcriptEntry, func()) {
-	ch := make(chan []transcriptEntry, 8)
-
-	b.mu.Lock()
-	b.clients[ch] = struct{}{}
-	b.mu.Unlock()
-
-	return ch, func() { b.removeClient(ch) }
-}
-
-func (b *broadcaster) removeClient(ch chan []transcriptEntry) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-
-	delete(b.clients, ch)
-}
-
-// clientIdleTimeout is how long a client state with no /events
-// subscribers survives before clientSessions.forID sweeps it. An open
-// page holds an SSE subscription for its whole lifetime, so live tabs
-// are never swept; only closed tabs (phone switched away, tab closed)
-// age out.
-const clientIdleTimeout = 5 * time.Minute
-
-// clientState is one browser tab's transcript world: its history and the
-// broadcaster fanning snapshots out to its /events subscribers.
-type clientState struct {
-	hist     *history
-	bcast    *broadcaster
-	subs     int
-	lastSeen time.Time
-}
-
-// clientSessions owns the per-client transcript states, keyed by the
-// ?client= id every page sends on /events, /ws, and /transcript/clear.
-// Browser tabs use a sessionStorage id, so devices — and tabs on the
-// same device — never see each other's transcripts.
-type clientSessions struct {
-	mu     sync.Mutex
-	states map[string]*clientState
-}
-
-func newClientSessions() *clientSessions {
-	return &clientSessions{states: make(map[string]*clientState)}
-}
-
-// clientID extracts the ?client= routing id from r ("" when absent).
-func clientID(r *http.Request) string {
-	return r.URL.Query().Get("client")
-}
-
-// forID returns the client's state, creating it on first use and
-// touching its last-seen time. Idle unsubscribed states are swept first.
-func (cs *clientSessions) forID(id string) *clientState {
-	cs.mu.Lock()
-	defer cs.mu.Unlock()
-
-	cs.sweepLocked(time.Now())
-
-	state, ok := cs.states[id]
-	if !ok {
-		hist := newHistory()
-		state = &clientState{hist: hist, bcast: newBroadcaster(hist)}
-		cs.states[id] = state
-	}
-
-	state.lastSeen = time.Now()
-	return state
-}
-
-// addSub records one more /events subscriber for the client.
-func (cs *clientSessions) addSub(state *clientState) {
-	cs.mu.Lock()
-	defer cs.mu.Unlock()
-
-	state.subs++
-	state.lastSeen = time.Now()
-}
-
-// removeSub records a departed /events subscriber for the client.
-func (cs *clientSessions) removeSub(state *clientState) {
-	cs.mu.Lock()
-	defer cs.mu.Unlock()
-
-	state.subs--
-	if state.subs < 0 {
-		state.subs = 0
-	}
-
-	state.lastSeen = time.Now()
-}
-
-// sweepLocked deletes states with no subscribers idle longer than
-// clientIdleTimeout. Caller must hold cs.mu.
-func (cs *clientSessions) sweepLocked(now time.Time) {
-	for id, state := range cs.states {
-		if state.subs == 0 && now.Sub(state.lastSeen) > clientIdleTimeout {
-			delete(cs.states, id)
-		}
-	}
-}
-
-var transcriptFragmentTmpl = template.Must(template.New("frag").Parse(`
-<main class="grid" id="transcript-view">
-  <article class="card" id="transcript-card">
-    <h2>Transcript</h2>
-    <div id="transcript-scroll" class="transcript-scroll">
-    {{if .}}
-      {{range .}}
-        <p class="transcript-entry who-{{.Role}}"><span class="who">{{if eq .Role "user"}}You{{else}}LiveAgent{{end}}:</span> {{.Text}}{{if .Interim}} <span class="interim">…</span>{{end}}</p>
-      {{end}}
-    {{else}}
-      <p class="empty">No transcript yet — start a voice session and ask a question.</p>
-    {{end}}
-    </div>
-  </article>
-</main>
-`))
 
 // eventsHandler streams transcript fragments over SSE (Datastar): the
 // subscribed client immediately receives its current history, then a
 // fresh full-history fragment on every one of its transcriptions. The
 // ?client= id selects which client's transcript to stream.
-func eventsHandler(clients *clientSessions) http.HandlerFunc {
+func eventsHandler(cs *clients.ClientSessions) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if clientID(r) == "" {
+		if clients.ClientID(r) == "" {
 			http.Error(w, "missing client id", http.StatusBadRequest)
 			return
 		}
 
-		state := clients.forID(clientID(r))
-		clients.addSub(state)
-		defer clients.removeSub(state)
+		state := cs.ForID(clients.ClientID(r))
+		cs.AddSub(state)
+		defer cs.RemoveSub(state)
 
-		setSSEHeaders(w)
+		bcast.SetSSEHeaders(w)
 
 		sse := datastar.NewSSE(w, r)
-		ch, unsub := state.bcast.subscribe()
+		ch, unsub := state.Bcast.Subscribe()
 		defer unsub()
 
-		patchTranscript(sse, state.hist.snapshot())
+		patchTranscript(sse, state.Hist.Snapshot())
 
 		// Heartbeat comments keep idle SSE streams alive through reverse
 		// proxies with read timeouts (e.g. nginx proxy_read_timeout).
@@ -656,19 +339,9 @@ func eventsHandler(clients *clientSessions) http.HandlerFunc {
 	}
 }
 
-// setSSEHeaders prepares the response for a long-lived Server-Sent Events
-// stream, disabling HTTP/3 (Chrome ERR_QUIC_PROTOCOL_ERROR) and proxies.
-func setSSEHeaders(w http.ResponseWriter) {
-	w.Header().Set("Alt-Svc", "clear")
-	w.Header().Set("Cache-Control", "no-cache, no-transform")
-	w.Header().Set("Connection", "keep-alive")
-	w.Header().Set("X-Accel-Buffering", "no")
-	w.Header().Set("Content-Type", "text/event-stream")
-}
-
 // patchTranscript renders the full transcript history as an HTML fragment
 // and patches it into the subscriber's page.
-func patchTranscript(sse *datastar.ServerSentEventGenerator, entries []transcriptEntry) {
+func patchTranscript(sse *datastar.ServerSentEventGenerator, entries []hist.TranscriptEntry) {
 	var buf bytes.Buffer
 	if err := transcriptFragmentTmpl.Execute(&buf, entries); err != nil {
 		log.Printf("[quick-start] render transcript: %v", err)
@@ -678,3 +351,20 @@ func patchTranscript(sse *datastar.ServerSentEventGenerator, entries []transcrip
 		log.Printf("[quick-start] patch transcript: %v", err)
 	}
 }
+
+var transcriptFragmentTmpl = template.Must(template.New("frag").Parse(`
+<main class="grid" id="transcript-view">
+  <article class="card" id="transcript-card">
+    <h2>Transcript</h2>
+    <div id="transcript-scroll" class="transcript-scroll">
+    {{if .}}
+      {{range .}}
+        <p class="transcript-entry who-{{.Role}}"><span class="who">{{if eq .Role "user"}}You{{else}}LiveAgent{{end}}:</span> {{.Text}}{{if .Interim}} <span class="interim">…</span>{{end}}</p>
+      {{end}}
+    {{else}}
+      <p class="empty">No transcript yet — start a voice session and ask a question.</p>
+    {{end}}
+    </div>
+  </article>
+</main>
+`))
