@@ -118,3 +118,21 @@ func TestFakeSelected(t *testing.T) {
 		t.Error("FakeSelected() = true with no EnvFake, want false")
 	}
 }
+
+func TestContextWindowCompressionEnabled(t *testing.T) {
+	t.Setenv("LIVEAGENT_TEST_COMPRESSION_X", "1")
+	conf := Config{EnvContextWindowCompression: "LIVEAGENT_TEST_COMPRESSION_X"}
+	if !conf.ContextWindowCompressionEnabled() {
+		t.Error("ContextWindowCompressionEnabled() = false with env=1, want true")
+	}
+
+	t.Setenv("LIVEAGENT_TEST_COMPRESSION_X", "0")
+	if conf.ContextWindowCompressionEnabled() {
+		t.Error("ContextWindowCompressionEnabled() = true with env=0, want false")
+	}
+
+	emptyConf := Config{}
+	if emptyConf.ContextWindowCompressionEnabled() {
+		t.Error("ContextWindowCompressionEnabled() = true with no EnvContextWindowCompression, want false")
+	}
+}

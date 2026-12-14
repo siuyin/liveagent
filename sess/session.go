@@ -510,10 +510,10 @@ func chunkStats(pcm []byte) (rms float64, loud int64) {
 // buildConnectConfig assembles the Gemini Live connection config:
 // system instruction, audio modality + voice, realtime input with
 // automatic activity detection, input/output transcriptions, tool
-// declarations, and sliding-window context compression so long sessions
+// declarations, and optional sliding-window context compression so long sessions
 // stay within the model's context window (server-default token budgets).
 func buildConnectConfig(c cfg.Config) *genai.LiveConnectConfig {
-	return &genai.LiveConnectConfig{
+	conf := &genai.LiveConnectConfig{
 		SystemInstruction:        systemInstruction(c.SystemInstruction),
 		ResponseModalities:       []genai.Modality{genai.ModalityAudio},
 		SpeechConfig:             speechConfig(c.VoiceName),
@@ -521,10 +521,15 @@ func buildConnectConfig(c cfg.Config) *genai.LiveConnectConfig {
 		InputAudioTranscription:  &genai.AudioTranscriptionConfig{},
 		OutputAudioTranscription: &genai.AudioTranscriptionConfig{},
 		Tools:                    c.Tools,
-		ContextWindowCompression: &genai.ContextWindowCompressionConfig{
-			SlidingWindow: &genai.SlidingWindow{},
-		},
 	}
+
+	if c.ContextWindowCompressionEnabled() {
+		conf.ContextWindowCompression = &genai.ContextWindowCompressionConfig{
+			SlidingWindow: &genai.SlidingWindow{},
+		}
+	}
+
+	return conf
 }
 
 func systemInstruction(text string) *genai.Content {

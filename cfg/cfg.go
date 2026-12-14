@@ -77,7 +77,10 @@ type Config struct {
 	// latter is unset. "0" disables the timeout; an unparsable value
 	// falls back to DefaultIdleTimeout.
 	EnvIdleTimeout string
-	FakeScript     func() fake.Script
+	// EnvContextWindowCompression, when set to "1" in the environment,
+	// enables sliding-window context compression for long sessions.
+	EnvContextWindowCompression string
+	FakeScript                  func() fake.Script
 }
 
 // Resolve applies defaults and environment overrides to the model and voice
@@ -141,4 +144,11 @@ func envValue(name string) string {
 // environment variable named by EnvFake.
 func (c Config) FakeSelected() bool {
 	return c.EnvFake != "" && strings.TrimSpace(os.Getenv(c.EnvFake)) == "1"
+}
+
+// ContextWindowCompressionEnabled reports whether sliding-window context
+// compression is enabled via the environment variable named by
+// EnvContextWindowCompression.
+func (c Config) ContextWindowCompressionEnabled() bool {
+	return c.EnvContextWindowCompression != "" && strings.TrimSpace(os.Getenv(c.EnvContextWindowCompression)) == "1"
 }

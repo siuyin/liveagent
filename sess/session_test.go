@@ -213,16 +213,18 @@ func TestConnectFakeWithoutScriptErrors(t *testing.T) {
 }
 
 func TestBuildConnectConfig(t *testing.T) {
+	t.Setenv("LIVEAGENT_TEST_COMPRESSION_X", "1")
 	tools := []*genai.Tool{{FunctionDeclarations: []*genai.FunctionDeclaration{{Name: "echo"}}}}
 	got := buildConnectConfig(cfg.Config{
-		ModelName:         "m",
-		VoiceName:         "Elio",
-		SystemInstruction: "Be helpful.",
-		Tools:             tools,
+		ModelName:                   "m",
+		VoiceName:                   "Elio",
+		SystemInstruction:           "Be helpful.",
+		Tools:                       tools,
+		EnvContextWindowCompression: "LIVEAGENT_TEST_COMPRESSION_X",
 	})
 
 	if got.ContextWindowCompression == nil {
-		t.Fatal("ContextWindowCompression = nil, want sliding-window compression")
+		t.Fatal("ContextWindowCompression = nil, want sliding-window compression when enabled")
 	}
 	if got.ContextWindowCompression.SlidingWindow == nil {
 		t.Fatal("ContextWindowCompression.SlidingWindow = nil, want sliding window")
@@ -251,6 +253,16 @@ func TestBuildConnectConfig(t *testing.T) {
 	}
 	if got.InputAudioTranscription == nil || got.OutputAudioTranscription == nil {
 		t.Error("transcription configs = nil, want enabled")
+	}
+}
+
+func TestBuildConnectConfigCompressionOff(t *testing.T) {
+	got := buildConnectConfig(cfg.Config{
+		ModelName: "m",
+		VoiceName: "Elio",
+	})
+	if got.ContextWindowCompression != nil {
+		t.Errorf("ContextWindowCompression = %+v, want nil when compression is off by default", got.ContextWindowCompression)
 	}
 }
 

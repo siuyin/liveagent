@@ -98,6 +98,7 @@ Notes:
 
 - `sess.Connect` resolves the config and defaults the model to `gemini-4-live` and the voice to `Elio` when unset (see [Configuration](#configuration)).
 - Sessions close automatically after 2 minutes without user activity (text, non-silent voice audio, or a user input transcription) by default; `Run` then returns `sess.ErrIdleTimeout`. Configure via `cfg.Config.IdleTimeout`/`EnvIdleTimeout` (env var holds a Go duration such as `"30s"`; `"0"` or a negative explicit value disables) — see [Configuration](#configuration).
+- Sliding-window context compression is off by default; enable it by setting `cfg.Config.EnvContextWindowCompression` to the name of an environment variable that equals `1` (see [Configuration](#configuration)).
 - Sends (`SendText`/`SendAudio`) are safe for concurrent use with `Run`; `Run` returns when the connection ends, the context is cancelled, or `Close` is called (`Close` is idempotent, and `Run` closes the session on return).
 - `Handlers` callbacks run sequentially on the `Run` goroutine, in receive order — they must not block indefinitely (this includes tool handlers, which run inline during dispatch).
 - Audio sent via `SendAudio` must be PCM16 mono at 16 kHz (`cfg.DefaultAudioMIMEType` = `audio/l16;rate=16000`); empty chunks are ignored.
@@ -177,6 +178,7 @@ The session's `Run` loop runs in its own goroutine and invokes your handlers fro
 | `Tools` | Tool declarations (`[]*genai.Tool`) | — |
 | `EnvFake` / `FakeScript` | When the named env var is `1`, use the scripted fake session instead of a network connection; `FakeScript` must be set | — (the `cmd/01-quick_start` example uses `LIVEAGENT_FAKE_LIVE`) |
 | `IdleTimeout` / `EnvIdleTimeout` | Close the session after this long without user activity (successful `SendText`, speech-like `SendAudio`, or a user input transcription); silent/background-noise audio chunks do not count. The env var holds a Go duration (`"30s"`, `"2m"`); `"0"` (or a negative explicit value) disables | `2m` |
+| `EnvContextWindowCompression` | Sliding-window context compression for long sessions is enabled when the named env var is `1`; otherwise compression is off | off |
 
 ## Testing without the network
 
