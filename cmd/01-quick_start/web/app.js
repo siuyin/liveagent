@@ -184,6 +184,9 @@ function attemptConnect(withMic) {
     if (typeof event.data === 'string') {
       try {
         const msg = JSON.parse(event.data);
+        if (typeof localStorage !== 'undefined' && localStorage.getItem('LIVEAGENT_DEBUG_TRANSCRIPTION') === '1') {
+          console.log('[liveagent] ws transcription:', msg);
+        }
         if (msg.type === 'idle_timeout') {
           console.log(`[liveagent] session closes in ${Math.ceil(msg.remaining_sec)}s (idle timeout)`);
         }

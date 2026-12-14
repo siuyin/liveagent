@@ -155,6 +155,9 @@ func sessionHandlers(conn *websocket.Conn, state *clientState) sess.Handlers {
 			writeAudio(conn, pcm)
 		},
 		OnTranscription: func(role, text string, interim bool) {
+			if os.Getenv("LIVEAGENT_DEBUG_TRANSCRIPTION") == "1" {
+				log.Printf("[quick-start] OnTranscription role=%q interim=%v text=%q", role, interim, text)
+			}
 			recordTranscription(conn, state, role, text, interim)
 		},
 	}

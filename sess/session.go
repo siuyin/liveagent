@@ -14,6 +14,8 @@ import (
 	"fmt"
 	"log"
 	"math"
+	"os"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -112,6 +114,10 @@ type Session struct {
 	// the speech gate (see isSpeech); guarded by noiseMu.
 	noiseMu    sync.Mutex
 	noiseFloor float64
+	// lastModelOutput accumulates text emitted via OutputTranscription so
+	// we can detect when the API echoes the model's complete response back
+	// through InputTranscription (which would otherwise be mislabeled "user").
+	lastModelOutput string
 }
 
 // Connect opens a Live session for c (resolved via Config.Resolve),
@@ -346,13 +352,52 @@ func (s *Session) handleServerContent(sc *genai.LiveServerContent, h Handlers) {
 		return
 	}
 
-	emitTranscription(h, sc.InputTranscription, "user", false)
+	if os.Getenv("LIVEAGENT_DEBUG_TRANSCRIPTION") == "1" {
+		log.Printf("[sess] ServerContent: input=%q interim=%q output=%q",
+			textOf(sc.InputTranscription),
+			textOf(sc.InterimInputTranscription),
+			textOf(sc.OutputTranscription))
+	}
+
+	// Accumulate model output so we can detect when the API echoes the
+	// model's complete response back through InputTranscription.
+	if sc.OutputTranscription != nil && sc.OutputTranscription.Text != "" {
+		s.lastModelOutput += sc.OutputTranscription.Text
+	}
+
+	// If InputTranscription continues the model's own output, relabel it
+	// as model output rather than user input. The API sometimes echoes the
+	// model's complete response back through InputTranscription as a
+	// superset of the accumulated output (prefix match). Without a textual
+	// overlap we cannot reliably distinguish model echo from genuine user
+	// input, so we treat non-matching input as user.
+	if sc.InputTranscription != nil && sc.InputTranscription.Text != "" &&
+		s.lastModelOutput != "" &&
+		strings.HasPrefix(sc.InputTranscription.Text, s.lastModelOutput) {
+		suffix := strings.TrimPrefix(sc.InputTranscription.Text, s.lastModelOutput)
+		s.lastModelOutput = sc.InputTranscription.Text
+		if suffix != "" {
+			emitTranscription(h, &genai.Transcription{Text: suffix}, "model", false)
+		}
+	} else if sc.InputTranscription != nil && sc.InputTranscription.Text != "" {
+		// Genuine user input — reset the model-output accumulator.
+		s.lastModelOutput = ""
+		emitTranscription(h, sc.InputTranscription, "user", false)
+	}
+
 	emitTranscription(h, sc.InterimInputTranscription, "user", true)
 	emitTranscription(h, sc.OutputTranscription, "model", false)
 }
 
 func hasText(tr *genai.Transcription) bool {
 	return tr != nil && tr.Text != ""
+}
+
+func textOf(tr *genai.Transcription) string {
+	if tr == nil {
+		return "<nil>"
+	}
+	return tr.Text
 }
 
 func emitAudio(sc *genai.LiveServerContent, h Handlers) {
@@ -370,6 +415,10 @@ func emitAudio(sc *genai.LiveServerContent, h Handlers) {
 func emitTranscription(h Handlers, tr *genai.Transcription, role string, interim bool) {
 	if tr == nil || tr.Text == "" {
 		return
+	}
+
+	if os.Getenv("LIVEAGENT_DEBUG_TRANSCRIPTION") == "1" {
+		log.Printf("[sess] emitTranscription role=%q interim=%v text=%q", role, interim, tr.Text)
 	}
 
 	h.OnTranscription(role, tr.Text, interim)
